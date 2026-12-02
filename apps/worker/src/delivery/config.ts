@@ -12,7 +12,8 @@
 //                                  human-like pauses and presence calls (HUMAN_MAX_MS), WORKER_WAHA_TIMEOUT_MS and the read-back after a file send
 //                                  (READBACK_TIMEOUT_MS), with a margin.
 //   WORKER_WAHA_TIMEOUT_MS         whole-request timeout of a WAHA send (default 60000: WAHA downloads the PDF, then uploads it).
-//   WORKER_SMTP_TIMEOUT_MS         per-phase SMTP timeout (default 30000: the ebook is attached).
+//   WORKER_SMTP_TIMEOUT_MS         per-phase SMTP timeout (default 150000: the ebook is attached, and Gmail answered a 14 MB ebook ~100 s
+//                                  after DATA on staging, 2026-12-02; it stays below the lease, which the e-mail send is not checked against).
 //   WORKER_EMAIL_ATTACH_MAX_BYTES  an ebook larger than this goes as a signed link instead of an attachment (default 15 MiB: base64
 //                                  grows it by a third, and common mail servers refuse above 25 MB). An attachment that the server
 //                                  refuses for its size falls back to the same link.
@@ -125,7 +126,7 @@ export function loadDeliveryConfig(env: Env, worker: Pick<WorkerConfig, "dev">):
     fileUrlKey,
     leaseMs,
     wahaTimeoutMs,
-    smtpTimeoutMs: int(env, "WORKER_SMTP_TIMEOUT_MS", 30_000, 1000, 300_000),
+    smtpTimeoutMs: int(env, "WORKER_SMTP_TIMEOUT_MS", 150_000, 1000, 300_000),
     emailAttachMaxBytes: int(env, "WORKER_EMAIL_ATTACH_MAX_BYTES", 15 * 1024 * 1024, 1, 100 * 1024 * 1024),
     emailLinkTtlSeconds: 72 * 3600,
     sessionPollIntervalMs: int(env, "WORKER_SESSION_POLL_INTERVAL_MS", 30_000, 1000, 600_000),

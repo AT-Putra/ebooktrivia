@@ -45,7 +45,7 @@ describe("delivery config (worker.env)", () => {
       dataDir: "/srv/data",
       leaseMs: 210_000,
       wahaTimeoutMs: 60_000,
-      smtpTimeoutMs: 30_000,
+      smtpTimeoutMs: 150_000,
       emailAttachMaxBytes: 15 * 1024 * 1024,
       emailLinkTtlSeconds: 72 * 3600,
       sessionPollIntervalMs: 30_000,
