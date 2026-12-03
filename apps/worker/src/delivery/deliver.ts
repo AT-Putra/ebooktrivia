@@ -431,6 +431,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
     judul_ebook: context.product.title,
     order_id: context.code,
     ...(link === undefined ? {} : { link_trivia: link }),
+    play_trivia: `${config.playOrigin}/`,
     ...csTemplateValues(cs),
   });
 

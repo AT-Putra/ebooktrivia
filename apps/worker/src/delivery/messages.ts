@@ -70,6 +70,8 @@ export interface DeliveryValues {
   readonly order_id: string;
   /** The login link; absent for a message without it. */
   readonly link_trivia?: string;
+  /** The trivia home, https://play.<DOMAIN>/ (signs in with the WhatsApp code, any number of times). Absent for a text that does not have it (an opener). */
+  readonly play_trivia?: string;
   /** {cs_whatsapp} and {cs_email} (core csTemplateValues): "" when not set. Absent for a text that does not have them (an opener). */
   readonly cs_whatsapp?: string;
   readonly cs_email?: string;
@@ -80,6 +82,7 @@ const values = (v: DeliveryValues): MessageValues => ({
   judul_ebook: v.judul_ebook,
   order_id: v.order_id,
   ...(v.link_trivia === undefined ? {} : { link_trivia: v.link_trivia }),
+  ...(v.play_trivia === undefined ? {} : { play_trivia: v.play_trivia }),
   ...(v.cs_whatsapp === undefined ? {} : { cs_whatsapp: v.cs_whatsapp }),
   ...(v.cs_email === undefined ? {} : { cs_email: v.cs_email }),
 });

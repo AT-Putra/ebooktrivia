@@ -34,6 +34,10 @@
 //                  tab / newline are dropped; "\" separates like "/"): the parser would drop or
 //                  pop it, so a clickid of ".." could change the static path. A value that forms
 //                  one fails with invalid_value, a static one in the template with invalid_url.
+// {play_trivia} (Owner request 2026-12-03) is the trivia home, the play origin's "/" exactly (https://play.<DOMAIN>/): a link the
+// buyer can open again and again (it signs in with the WhatsApp code), unlike the single-use {link_trivia}. Not secret, but
+// previews and test-sends have no play origin, so a redacted render shows it as [play_trivia] too; in email_html it may also be
+// the entire quoted value of an href attribute.
 // {link_trivia} must be an https URL on the play origin the caller passes (linkOrigin). A
 // template that uses it needs a value: renderMessage throws missing_value otherwise, so the
 // worker needs a link-free WhatsApp template for a buyer-first reply with reply.withoutLink
@@ -63,13 +67,13 @@ import { CS_LOCAL_PHONE, isCsEmail } from "./cs-contact.ts";
 import { neutralizeDots } from "./link-dots.ts";
 import { SAPAAN_VALUES } from "./greeting.ts";
 
-export const MESSAGE_VARIABLES = ["nama", "judul_ebook", "order_id", "link_trivia", "kode_otp", "sapaan", "cs_whatsapp", "cs_email"] as const;
+export const MESSAGE_VARIABLES = ["nama", "judul_ebook", "order_id", "link_trivia", "play_trivia", "kode_otp", "sapaan", "cs_whatsapp", "cs_email"] as const;
 export type MessageVariable = (typeof MESSAGE_VARIABLES)[number];
 export type MessageValues = Readonly<Partial<Record<MessageVariable, string>>>;
 export type MessageChannel = "whatsapp" | "email_html" | "email_subject";
 
 export interface MessageRenderOptions {
-  /** Expected origin of {link_trivia}, e.g. "https://play.example.id". Required to render it. */
+  /** Expected origin of {link_trivia} and {play_trivia}, e.g. "https://play.example.id". Required to render them. */
   readonly linkOrigin?: string;
   /** Uniform in [0, 1): picks the option of each `[[a|b]]` choice (WhatsApp). Default: the operating system's CSPRNG. A test passes its own. */
   readonly random?: () => number;
@@ -77,6 +81,10 @@ export interface MessageRenderOptions {
 
 /** Login material: never written to previews or logs. */
 export const SENSITIVE_MESSAGE_VARIABLES: readonly MessageVariable[] = ["kode_otp", "link_trivia"];
+/** Shown as [name] in a redacted render: the login material, and {play_trivia}, whose origin a preview does not know. */
+const REDACTED_MESSAGE_VARIABLES: readonly MessageVariable[] = [...SENSITIVE_MESSAGE_VARIABLES, "play_trivia"];
+/** The variables that may be the entire quoted value of an e-mail href (both are checked to be on the play origin). */
+const HREF_VARIABLES: readonly string[] = ["link_trivia", "play_trivia"];
 
 export const POSTBACK_MACROS = ["clickid", "txid", "payout", "status", "sub_id", "pub"] as const;
 export type PostbackMacro = (typeof POSTBACK_MACROS)[number];
@@ -271,7 +279,7 @@ interface OpenTag {
 }
 
 const unsafeHtml = (what: string): TemplateError =>
-  new TemplateError("unsafe_html_context", `${what} is only allowed in HTML text (or as href="{link_trivia}")`);
+  new TemplateError("unsafe_html_context", `${what} is only allowed in HTML text (or as href="{link_trivia}" / href="{play_trivia}")`);
 
 /** Index just past the end of a comment whose "<!--" ends at `from`. */
 function commentEnd(template: string, from: number): number {
@@ -325,7 +333,7 @@ function scanEmailHtml(template: string): Token[] {
           tag.state === "quoted" &&
           tag.attr === "href" &&
           tag.empty &&
-          name === "link_trivia" &&
+          HREF_VARIABLES.includes(name) &&
           template[end] === tag.quote;
         if (!wholeHref) throw unsafeHtml(`{${name}} inside a tag`);
         tag.empty = false;
@@ -527,16 +535,17 @@ function parseUrl(value: string): URL | null {
   }
 }
 
-function triviaLink(value: string, options: MessageRenderOptions): string {
+function triviaLink(name: "link_trivia" | "play_trivia", value: string, options: MessageRenderOptions): string {
   const url = parseUrl(value);
   if (url?.protocol !== "https:" || url.username !== "" || url.password !== "") {
-    throw new TemplateError("invalid_value", "link_trivia must be an https URL without credentials");
+    throw new TemplateError("invalid_value", `${name} must be an https URL without credentials`);
   }
   const expected = options.linkOrigin === undefined ? null : parseUrl(options.linkOrigin);
   if (expected?.protocol !== "https:") {
-    throw new TemplateError("invalid_value", "an https linkOrigin is required to render link_trivia");
+    throw new TemplateError("invalid_value", `an https linkOrigin is required to render ${name}`);
   }
-  if (url.origin !== expected.origin) throw new TemplateError("invalid_value", "link_trivia is not on the play origin");
+  if (url.origin !== expected.origin) throw new TemplateError("invalid_value", `${name} is not on the play origin`);
+  if (name === "play_trivia" && url.href !== `${url.origin}/`) throw new TemplateError("invalid_value", "play_trivia is the play origin's / exactly");
   return url.href;
 }
 
@@ -550,7 +559,7 @@ function systemValue(name: MessageVariable, value: string, options: MessageRende
     if (!ORDER_ID.test(value)) throw new TemplateError("invalid_value", "order_id has invalid characters");
     return value;
   }
-  if (name === "link_trivia") return triviaLink(value, options);
+  if (name === "link_trivia" || name === "play_trivia") return triviaLink(name, value, options);
   if (name === "sapaan") {
     if (!SAPAAN_VALUES.includes(value)) throw new TemplateError("invalid_value", "sapaan is not one of the greetings");
     return value;
@@ -599,7 +608,7 @@ function renderMessageTokens(
       continue;
     }
     const name = token.name as MessageVariable;
-    if (redact && SENSITIVE_MESSAGE_VARIABLES.includes(name)) {
+    if (redact && REDACTED_MESSAGE_VARIABLES.includes(name)) {
       out += `[${name}]`;
       continue;
     }
@@ -620,7 +629,7 @@ export function renderMessage(
   return renderMessageTokens(template, channel, values, options, false);
 }
 
-/** Preview / log render: {kode_otp} and {link_trivia} are shown as [kode_otp] / [link_trivia]. */
+/** Preview / log render: {kode_otp}, {link_trivia} and {play_trivia} are shown as [kode_otp] / [link_trivia] / [play_trivia]. */
 export function renderMessageRedacted(
   template: string,
   channel: MessageChannel,

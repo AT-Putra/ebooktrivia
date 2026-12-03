@@ -229,11 +229,16 @@ describe("message templates", () => {
       body: '<p>Halo {nama}</p><a href="{link_trivia}">Masuk</a>',
     });
     expect(parseTemplate("otp", "whatsapp", { subject: "", body: "Kode: {kode_otp}" }).body).toBe("Kode: {kode_otp}");
+    // {play_trivia}: the trivia home, a link that works every time (text, and a whole e-mail href).
+    expect(parseTemplate("delivery", "whatsapp", { subject: "", body: "Main lagi kapan saja: {play_trivia}" }).body).toBe("Main lagi kapan saja: {play_trivia}");
+    expect(parseTemplate("delivery", "email", { subject: "Ebook {judul_ebook}", body: '<a href="{play_trivia}">Trivia</a>' }).body).toBe('<a href="{play_trivia}">Trivia</a>');
   });
 
   it.each([
     ["a variable the key does not allow", "otp", "whatsapp", "Kode {kode_otp} untuk {nama}", /cannot have/],
     ["a login link in an opener (it carries no link)", "delivery_opener_1", "whatsapp", "Halo {nama} {link_trivia}", /cannot have/],
+    ["the trivia home in an opener (it carries no link)", "delivery_opener_1", "whatsapp", "Halo {nama} {play_trivia}", /cannot have/],
+    ["the trivia home in the OTP text", "otp", "whatsapp", "Kode {kode_otp} {play_trivia}", /cannot have/],
     ["an unknown variable", "delivery", "whatsapp", "Halo {name}", /does not exist/],
     ["a stray brace", "delivery", "whatsapp", "Halo {nama", /\{ or \}/],
     ["a variable in an attribute", "delivery", "email", '<p title="{nama}">x</p>', /HTML tag, attribute/],

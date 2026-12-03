@@ -61,7 +61,8 @@ interface CatalogEntry {
 
 const FIXED_CATALOG: Readonly<Record<string, CatalogEntry>> = {
   // {cs_whatsapp} (0812-3456-7890) and {cs_email} are the Owner's customer-service contact (Settings > Customer service); one that is not set renders as nothing.
-  delivery: { label: "Ebook delivery (file + trivia link)", variables: ["nama", "judul_ebook", "order_id", "link_trivia", "cs_whatsapp", "cs_email"], required: [] },
+  // {play_trivia} is the trivia home (https://play.<DOMAIN>/), which signs in with the WhatsApp code and so works every time, unlike the single-use {link_trivia}.
+  delivery: { label: "Ebook delivery (file + trivia link)", variables: ["nama", "judul_ebook", "order_id", "link_trivia", "play_trivia", "cs_whatsapp", "cs_email"], required: [] },
   otp: { label: "Trivia login code", variables: ["kode_otp"], required: ["kode_otp"] },
 };
 
@@ -95,7 +96,7 @@ const ERROR_MESSAGES: Readonly<Partial<Record<TemplateErrorCode, string>>> = {
   unknown_variable: "uses a variable that does not exist",
   missing_value: "uses a variable this template cannot have",
   malformed_token: "has a { or } that is not part of a variable (write variables like {nama})",
-  unsafe_html_context: "puts a variable inside an HTML tag, attribute, comment, script or style (only href=\"{link_trivia}\" is allowed)",
+  unsafe_html_context: "puts a variable inside an HTML tag, attribute, comment, script or style (only href=\"{link_trivia}\" and href=\"{play_trivia}\" are allowed)",
 };
 
 function allowedValues(key: string, buyerName?: string): Partial<Record<MessageVariable, string>> {

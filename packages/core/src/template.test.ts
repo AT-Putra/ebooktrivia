@@ -466,3 +466,24 @@ describe("review round 3, L1: postback values cannot form dot path segments", ()
     );
   });
 });
+
+describe("{play_trivia}: the trivia home, a link that works every time", () => {
+  const HOME = "https://play.ebook.example/";
+  it("renders the play origin's / in every channel, and as a whole e-mail href", () => {
+    expect(renderMessage("Main lagi kapan saja: {play_trivia}", "whatsapp", { play_trivia: HOME }, PLAY)).toBe(`Main lagi kapan saja: ${HOME}`);
+    expect(renderMessage('<a href="{play_trivia}">Trivia</a> {play_trivia}', "email_html", { play_trivia: HOME }, PLAY)).toBe(`<a href="${HOME}">Trivia</a> ${HOME}`);
+    expect(renderMessage("{play_trivia}", "email_subject", { play_trivia: HOME }, PLAY)).toBe(HOME);
+  });
+
+  it("refuses anything but the play origin's / exactly, and needs the origin", () => {
+    for (const home of ["https://evil.example/", "http://play.ebook.example/", "https://play.ebook.example/masuk", "https://play.ebook.example/?x=1", "https://play.ebook.example/#t=a", LINK]) {
+      expect(codeOf(() => renderMessage("{play_trivia}", "whatsapp", { play_trivia: home }, PLAY)), home).toBe("invalid_value");
+    }
+    expect(codeOf(() => renderMessage("{play_trivia}", "whatsapp", { play_trivia: HOME }))).toBe("invalid_value");
+    expect(codeOf(() => renderMessage('<img src="{play_trivia}">', "email_html", { play_trivia: HOME }, PLAY))).toBe("unsafe_html_context");
+  });
+
+  it("is [play_trivia] in a redacted render (a preview knows no play origin)", () => {
+    expect(renderMessageRedacted("Main: {play_trivia}", "whatsapp", { play_trivia: "https://play.invalid/" })).toBe("Main: [play_trivia]");
+  });
+});

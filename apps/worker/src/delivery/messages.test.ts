@@ -25,6 +25,12 @@ describe("whatsappCaption", () => {
     expect(() => whatsappCaption({ subject: null, body: "{link_trivia}" }, { nama: "a", judul_ebook: "b", order_id: "c" }, PLAY)).toThrow(TemplateError);
   });
 
+  it("renders {play_trivia}, the trivia home, when the delivery gives it", () => {
+    const body = "Main lagi kapan saja: {play_trivia}";
+    expect(whatsappCaption({ subject: null, body }, { ...values, play_trivia: `${PLAY}/` }, PLAY)).toBe(`Main lagi kapan saja: ${PLAY}/`);
+    expect(() => whatsappCaption({ subject: null, body }, values, PLAY)).toThrow(TemplateError);
+  });
+
   it("neutralises a buyer's markup and links (plain text, no line injection)", () => {
     const caption = whatsappCaption({ subject: null, body: "Halo {nama}" }, { ...values, nama: "*Budi*\n> evil.example _x_" }, PLAY);
     expect(caption).not.toContain("*");
@@ -67,6 +73,7 @@ describe("openerMessage (the short text of the WhatsApp opener, Owner decision D
 
   it("never renders a login link or a code: an opener that mentions one is refused", () => {
     expect(() => openerMessage({ subject: null, body: "{link_trivia}" }, v, morning, () => 0)).toThrow(TemplateError);
+    expect(() => openerMessage({ subject: null, body: "{play_trivia}" }, v, morning, () => 0)).toThrow(TemplateError);
   });
 });
 
