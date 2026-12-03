@@ -1,6 +1,6 @@
 // play.<DOMAIN>/{programSlug} (US-027, AC-Q2/AC-Q3; src/proxy.ts rewrites it here, the route is internal): the four
 // cards of one program, in this DOM order: banner, leaderboard, profile, set grid (desktop placement is CSS grid
-// only), with the program switcher in the header. Server-rendered from the database with its clock; a program the
+// only), then the help card, with the program switcher in the header and the legal links in the footer. Server-rendered from the database with its clock; a program the
 // player may not see (unknown, a draft, not paid for) is the same 404. The leaderboard is fresh on every load (the
 // top N from the 5 s cache, the player's own rank read now).
 import type { Metadata } from "next";
@@ -9,9 +9,11 @@ import { HelpBlock } from "../../../../components/help/help-block.tsx";
 import { LiveBanner } from "../../../../components/trivia/live/live-banner.tsx";
 import { LiveGrid } from "../../../../components/trivia/live/live-grid.tsx";
 import { LiveHeader } from "../../../../components/trivia/live/live-header.tsx";
+import { LegalFooter } from "../../../../components/trivia/live/legal-footer.tsx";
 import { LiveLeaderboard } from "../../../../components/trivia/live/live-leaderboard.tsx";
 import { LiveProfile } from "../../../../components/trivia/live/live-profile.tsx";
 import { SlowDown } from "../../../../components/trivia/live/slow-down.tsx";
+import { latestLegalVersions } from "../../../../lib/legal.ts";
 import { programView } from "../../../../lib/play/grid.ts";
 import { topCache } from "../../../../lib/play/leaderboard-cache.ts";
 import { pagePlayer } from "../../../../lib/play/page.ts";
@@ -38,11 +40,12 @@ export default async function TriviaProgramPage({ params }: PageProps) {
   if (retryAfterSeconds !== null) return <SlowDown retryAfterSeconds={retryAfterSeconds} />;
   const page = await programPage(play.sql, playerId, programSlug);
   if (page === null) notFound();
-  const [programs, me, top, contact] = await Promise.all([
+  const [programs, me, top, contact, legal] = await Promise.all([
     playerPrograms(play.sql, playerId),
     loadStanding(play.sql, playerId, page.id),
     topCache.get(page.id, () => loadTop(play.sql, page.id)),
     loadProfileContact(play.sql, sessionId),
+    latestLegalVersions(play.sql, page.id),
   ]);
   const view = programView(page);
   return (
@@ -80,6 +83,7 @@ export default async function TriviaProgramPage({ params }: PageProps) {
           <HelpBlock className="md:p-6" />
         </div>
       </main>
+      <LegalFooter slug={page.slug} versions={legal} />
     </div>
   );
 }

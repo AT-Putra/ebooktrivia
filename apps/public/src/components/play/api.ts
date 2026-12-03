@@ -31,3 +31,6 @@ export async function postJson(path: string, body: unknown): Promise<ApiAnswer> 
 
 /** Where a signed-in player goes (the trivia home, US-027). */
 export const AFTER_LOGIN_PATH = "/";
+
+/** Where a magic link that no longer works goes: the OTP login, which then says the link has expired. */
+export const LINK_EXPIRED_PATH = "/login?link=expired";

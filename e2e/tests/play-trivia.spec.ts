@@ -69,7 +69,6 @@ async function signedInPhone(browser: Browser): Promise<{ context: BrowserContex
   const page = await context.newPage();
   await page.goto(`/masuk#c=whatsapp&t=${token}`);
   await page.getByRole("button", { name: "Masuk sekarang" }).click();
-  await page.getByRole("link", { name: "Buka trivia" }).click();
   await page.waitForURL(`${play.url}/${play.programSlug}`);
   return { context, page, playerId: id };
 }
@@ -104,11 +103,11 @@ test("the trivia page at 375 px: four cards, the switcher, the WIB countdown; on
 
   // The four cards, in DOM order, and the program switcher.
   await expect(page.getByRole("heading", { level: 1, name: "Trivia Sejarah Nusantara" })).toBeVisible();
-  for (const name of ["Papan Peringkat", "Profil Saya", "Daftar Set"]) await expect(page.getByRole("heading", { name })).toBeVisible();
+  for (const name of ["Daftar Peringkat", "Profil Saya", "Daftar Seri Trivia"]) await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.getByRole("button", { name: /Ganti program/ })).toBeVisible();
   await expect(page.getByText("Juara 2-3")).toBeVisible();
   await expect(page.getByRole("list", { name: "Hadiah" })).toContainText("Juara 2–3 · 2 pemenang");
-  await expect(page.getByText(/Set berikutnya terbuka dalam/)).toBeVisible();
+  await expect(page.getByText(/Seri trivia berikutnya terbuka dalam/)).toBeVisible();
   // The profile (Owner decision 2026-11-25): the player's OWN name, WhatsApp number and e-mail in full; no "Tepatnya ..." line any more.
   const [me] = await play.sql<{ name: string; email: string; phone: string }[]>`SELECT name, email, phone FROM players WHERE id = ${playerId}`;
   const local = `0${(me?.phone ?? "").replace(/\D/g, "").slice(2)}`;
@@ -116,13 +115,13 @@ test("the trivia page at 375 px: four cards, the switcher, the WIB countdown; on
   await expect(page.getByTestId("profile-phone")).toHaveText(`${local.slice(0, 4)}-${local.slice(4, -4)}-${local.slice(-4)}`);
   await expect(page.getByTestId("profile-email")).toHaveText(me?.email ?? "");
   await expect(page.getByText(/^Tepatnya /)).toHaveCount(0);
-  await expect(page.getByRole("group", { name: /Set 2, terkunci, Terbuka .* 00\.00 WIB/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: /Seri Trivia 2, terkunci, Terbuka .* 00\.00 WIB/ })).toBeVisible();
   // D8: a player who has not played yet is on the board too (score 0, every timer as the penalty), and the note says so.
   // The board shows each player as the WhatsApp number with its last 4 digits hidden, never the name.
   const boardLabel = `${local.slice(0, 4)}-${local.slice(4, -4)}-****`;
   const myRow = new RegExp(`${boardLabel.replaceAll("*", "\\*")}.*Kamu`);
   await expect(page.getByRole("cell", { name: myRow })).toBeVisible();
-  await expect(page.getByText("Waktu termasuk penalti set yang belum dimainkan.")).toBeVisible();
+  await expect(page.getByText(/^Waktu tercantum adalah waktu peserta bermain kuis trivia/)).toBeVisible();
   await expectAccessible(page);
   // The switcher lists both programs.
   await page.getByRole("button", { name: /Ganti program/ }).click();
@@ -133,9 +132,9 @@ test("the trivia page at 375 px: four cards, the switcher, the WIB countdown; on
   const html = await (await page.request.get(`/${play.programSlug}/set/1`)).text();
   for (const q of QUESTIONS) expect(html).not.toContain(q.prompt);
 
-  await page.getByRole("link", { name: /Set 1/ }).click();
+  await page.getByRole("link", { name: /Seri Trivia 1/ }).click();
   await page.waitForURL(`${play.url}/${play.programSlug}/set/1`);
-  await expect(page.getByRole("heading", { name: "Set 1: Sejarah" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Seri Trivia 1: Sejarah" })).toBeVisible();
   await expectAccessible(page);
   const firstServe = page.waitForResponse(isCurrent);
   await page.getByRole("button", { name: "Mulai" }).click();
@@ -190,27 +189,58 @@ test("the trivia page at 375 px: four cards, the switcher, the WIB countdown; on
   await expect(page.getByRole("button", { name: byPrompt(lastPrompt).right })).toHaveAttribute("aria-disabled", "true");
   await page.waitForTimeout(2_500);
   await expect(page.getByText("Waktu habis. 0 poin.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Set selesai" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Seri trivia selesai" })).toHaveCount(0);
   await expectAccessible(page);
   await page.getByRole("button", { name: "Lihat hasil" }).click();
 
-  await expect(page.getByRole("heading", { name: "Set selesai" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Seri trivia selesai" })).toBeFocused();
   await expect(page.getByText("#1")).toBeVisible();
   await expectAccessible(page);
   // No response before an answer named the correct option or the explanation.
   expect(bodies.length).toBeGreaterThanOrEqual(4);
   for (const body of bodies) expect(body).not.toMatch(/correct|explanation|Jawabannya/);
 
-  await page.getByRole("link", { name: "Kembali ke daftar set" }).click();
+  await page.getByRole("link", { name: "Kembali ke daftar seri trivia" }).click();
   await page.waitForURL(`${play.url}/${play.programSlug}`);
-  await expect(page.getByRole("group", { name: /Set 1, selesai, skor 10 dari 30/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: /Seri Trivia 1, selesai, skor 10 dari 30/ })).toBeVisible();
   await expect(page.getByRole("cell", { name: myRow })).toBeVisible();
   // D8: the board's time includes the sets not played yet, and says so.
-  await expect(page.getByText("Waktu termasuk penalti set yang belum dimainkan.")).toBeVisible();
+  await expect(page.getByText(/^Waktu tercantum adalah waktu peserta bermain kuis trivia/)).toBeVisible();
   await page.getByRole("button", { name: "Perbarui" }).click();
   await expect(page.getByText("Diperbarui baru saja")).toBeVisible();
   await expect(page.getByRole("button", { name: "Perbarui" })).toBeDisabled();
   await expectAccessible(page);
+  await context.close();
+});
+
+test("the footer links the program's newest PUBLISHED terms and privacy pages, outside the main content", async ({ browser }) => {
+  // Saved as drafts, then published (legal_pages_guard); terms v3 stays a draft.
+  await play.sql`
+    INSERT INTO legal_pages (program_id, kind, version, title, body) VALUES
+      (${play.programId}, 'terms', 1, 'S&K lama', 'Isi lama.'),
+      (${play.programId}, 'terms', 2, 'S&K Trivia', 'Isi syarat.'),
+      (${play.programId}, 'terms', 3, 'S&K draf', 'Belum terbit.'),
+      (${play.programId}, 'privacy', 1, 'Privasi Trivia', 'Isi privasi.')`;
+  await play.sql`UPDATE legal_pages SET published_at = now() WHERE program_id = ${play.programId} AND NOT (kind = 'terms' AND version = 3)`;
+  const { context, page } = await signedInPhone(browser);
+  const footer = page.getByRole("navigation", { name: "Dokumen hukum" });
+  await expect(footer.getByRole("link", { name: "Syarat dan Ketentuan" })).toHaveAttribute("href", `/legal/${play.programSlug}/terms/2`);
+  await expect(footer.getByRole("link", { name: "Kebijakan Privasi" })).toHaveAttribute("href", `/legal/${play.programSlug}/privacy/1`);
+  expect(await page.evaluate(() => document.querySelector("main")?.contains(document.querySelector("footer")) ?? true)).toBe(false);
+  expect((await footer.getByRole("link").first().boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await expectAccessible(page);
+  await footer.getByRole("link", { name: "Syarat dan Ketentuan" }).click();
+  await expect(page.getByRole("heading", { name: "S&K Trivia" })).toBeVisible();
+  await context.close();
+});
+
+test("logout from the account menu ends this session", async ({ browser }) => {
+  const { context, page } = await signedInPhone(browser);
+  await page.getByRole("button", { name: "Akun" }).click();
+  await page.getByRole("button", { name: "Keluar", exact: true }).click();
+  await page.waitForURL(`${play.url}/login`);
+  expect(await (await page.request.get("/api/v1/play/auth/session")).json()).toEqual({ v: 1, authenticated: false });
+  expect((await context.cookies()).find((c) => c.name === "__Host-play_session")).toBeUndefined();
   await context.close();
 });
 
@@ -286,7 +316,7 @@ test("the program page ends with the shared help block when a CS contact is set,
     for (const id of ["help-whatsapp", "help-email"]) expect((await page.getByTestId(id).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     await expectAccessible(page);
     await page.goto(`/${play.programSlug}/set/1`);
-    await expect(page.getByRole("heading", { name: "Set 1: Sejarah" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Seri Trivia 1: Sejarah" })).toBeVisible();
     // Owner decision 2026-11-25: no customer-service block while a set is played (it distracts from the question).
     await expect(page.getByTestId("help-block")).toHaveCount(0);
     await expectAccessible(page);

@@ -8,8 +8,9 @@ import { PLAY_URL, type PlayEnv, startPlayEnv } from "../support/play.ts";
  * US-026 (M9a) against the production build of apps/public (`next start`, own database) at 375 px:
  * the WhatsApp OTP login (the real Cap widget solving in the browser, the code read from the sealed outbox
  * as the worker would), the same screen for an unknown number with nothing sent, the magic link's confirm
- * page (a GET consumes nothing; the click logs in once), the __Host-play_session cookie, logout, Origin
- * checks, and axe on every screen. Each test uses its own client address (X-Forwarded-For).
+ * page (a GET consumes nothing; the click logs in once; a link that no longer works goes to the login, which
+ * says so), the __Host-play_session cookie, Origin checks, and axe on every screen. A login lands on the
+ * trivia home. Each test uses its own client address (X-Forwarded-For).
  */
 test.describe.configure({ mode: "serial" });
 
@@ -46,14 +47,14 @@ async function askForCode(page: Page, phone: string): Promise<void> {
   await expectAccessible(page);
   await page.getByLabel("Nomor WhatsApp").fill(phone);
   await page.getByRole("button", { name: "Kirim kode" }).click();
-  await expect(page.getByRole("heading", { name: "Masukkan kode" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Masukkan kode OTP" })).toBeVisible({ timeout: 60_000 });
 }
 
 test("an eligible player logs in with the WhatsApp code at 375 px; the session cookie is __Host-, Lax, 30 days", async ({ browser }) => {
   const { phone } = await play.eligiblePlayer();
   const { context, page } = await phoneContext(browser);
   await askForCode(page, `0${phone.slice(3)}`);
-  const codeField = page.getByLabel("Kode OTP");
+  const codeField = page.getByLabel("Kode OTP", { exact: true });
   await expect(codeField).toHaveAttribute("autocomplete", "one-time-code");
   await expect(codeField).toHaveAttribute("inputmode", "numeric");
   await expect(codeField).toBeFocused();
@@ -71,33 +72,17 @@ test("an eligible player logs in with the WhatsApp code at 375 px; the session c
 
   await codeField.fill(code);
   await page.getByRole("button", { name: "Masuk", exact: true }).click();
-  // Whose account it is, masked (login CSRF): the last 3 digits of the number just used.
-  await expect(page.getByRole("heading", { name: "Berhasil masuk" })).toBeVisible();
-  await expect(page.getByText(`Masuk sebagai ${maskPhoneTail(phone)}`)).toBeVisible();
-  await expectAccessible(page);
+  // Straight to the trivia home (US-027: play.<DOMAIN>/ opens the player's first program), no "signed in" page.
+  await page.waitForURL(`${PLAY_URL}/${play.programSlug}`);
   const cookie = (await context.cookies()).find((c) => c.name === "__Host-play_session");
   expect(cookie).toMatchObject({ path: "/", httpOnly: true, secure: true, sameSite: "Lax", domain: "127.0.0.1" });
   const days = ((cookie?.expires ?? 0) * 1000 - Date.now()) / 86_400_000;
   expect(days).toBeGreaterThan(29.9);
   expect(days).toBeLessThanOrEqual(30);
   expect(await (await page.request.get("/api/v1/play/auth/session")).json()).toEqual({ v: 1, authenticated: true, phone_masked: maskPhoneTail(phone) });
-  await page.getByRole("link", { name: "Buka trivia" }).click();
-  // US-027: play.<DOMAIN>/ is the trivia home, which opens the player's (first) program.
-  await page.waitForURL(`${PLAY_URL}/${play.programSlug}`);
-  await context.close();
-});
-
-test("the signed-in panel's sign-out ends the session", async ({ browser }) => {
-  const { id } = await play.eligiblePlayer();
-  const token = randomBytes(32).toString("base64url");
-  await play.sql`SELECT issue_magic_link(${id}, 'email', ${createHash("sha256").update(token).digest()})`;
-  const { context, page } = await phoneContext(browser);
-  await page.goto(`/masuk#c=email&t=${token}`);
-  await page.getByRole("button", { name: "Masuk sekarang" }).click();
-  await page.getByRole("button", { name: "Bukan kamu? Keluar" }).click();
-  await page.waitForURL(`${PLAY_URL}/login`);
-  expect(await (await page.request.get("/api/v1/play/auth/session")).json()).toEqual({ v: 1, authenticated: false });
-  expect((await context.cookies()).find((c) => c.name === "__Host-play_session")).toBeUndefined();
+  // Back does not return to the code step.
+  await page.goBack();
+  expect(page.url()).not.toContain("/login");
   await context.close();
 });
 
@@ -117,7 +102,7 @@ test("an unknown number sees the same screen and copy, and nothing is sent", asy
   expect(await play.sql`SELECT 1 FROM player_otps WHERE phone = ${unknown}`).toHaveLength(0);
 });
 
-test("a magic link: the GET shows a confirm page and consumes nothing; the click logs in once; a replay is refused", async ({ browser }) => {
+test("a magic link: the GET shows a confirm page and consumes nothing; the click logs in once; a replay goes to the login", async ({ browser }) => {
   const { id } = await play.eligiblePlayer();
   const token = randomBytes(32).toString("base64url");
   await play.sql`SELECT issue_magic_link(${id}, 'whatsapp', ${createHash("sha256").update(token).digest()})`;
@@ -138,33 +123,44 @@ test("a magic link: the GET shows a confirm page and consumes nothing; the click
   await expectAccessible(page);
 
   await confirm.click();
-  const phone = (await play.sql<{ phone: string }[]>`SELECT phone FROM players WHERE id = ${id}`)[0]?.phone ?? "";
-  await expect(page.getByText(`Masuk sebagai ${maskPhoneTail(phone)}`)).toBeVisible();
-  await expectAccessible(page);
+  // Straight to the trivia home, no "signed in" page.
+  await page.waitForURL(`${PLAY_URL}/${play.programSlug}`);
   expect(await consumed()).toBe(true);
   expect(await (await page.request.get("/api/v1/play/auth/session")).json()).toMatchObject({ v: 1, authenticated: true });
 
-  // The same link again (a fresh document: from /masuk itself only the fragment would change): refused, with the
-  // way to the OTP login.
+  // The same link again (a fresh document: from /masuk itself only the fragment would change): no confirm page,
+  // straight to the OTP login, which says the link has expired.
   await page.goto("about:blank");
   await page.goto(link);
-  await page.getByRole("button", { name: "Masuk sekarang" }).click();
-  await expect(page.getByRole("heading", { name: "Tautan tidak berlaku" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Masuk dengan kode WhatsApp" })).toHaveAttribute("href", "/login");
-  await expectAccessible(page);
+  await expectExpiredLogin(page);
   await context.close();
 });
 
-test("a link on the wrong channel and a broken link show the refusal; no Origin, no login", async ({ browser }) => {
+async function expectExpiredLogin(page: Page): Promise<void> {
+  await page.waitForURL(`${PLAY_URL}/login?link=expired`);
+  await expect(page.getByRole("heading", { name: "Masuk ke Trivia" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa atau sudah dipakai." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Masuk sekarang" })).toHaveCount(0);
+  await expectAccessible(page);
+}
+
+test("an expired link, a link on the wrong channel and a broken link go to the login; no Origin, no login", async ({ browser }) => {
   const { id } = await play.eligiblePlayer();
   const token = randomBytes(32).toString("base64url");
   await play.sql`SELECT issue_magic_link(${id}, 'email', ${createHash("sha256").update(token).digest()})`;
   const { context, page } = await phoneContext(browser);
   await page.goto(`/masuk#c=whatsapp&t=${token}`);
-  await page.getByRole("button", { name: "Masuk sekarang" }).click();
-  await expect(page.getByRole("heading", { name: "Tautan tidak berlaku" })).toBeVisible();
+  await expectExpiredLogin(page);
   await page.goto("/masuk#t=broken");
-  await expect(page.getByRole("heading", { name: "Tautan tidak berlaku" })).toBeVisible();
+  await expectExpiredLogin(page);
+  const expired = randomBytes(32).toString("base64url");
+  await play.sql`SELECT issue_magic_link(${id}, 'whatsapp', ${createHash("sha256").update(expired).digest()})`;
+  await play.sql`UPDATE magic_links SET expires_at = clock_timestamp() - interval '1 second' WHERE player_id = ${id} AND channel = 'whatsapp'`;
+  await page.goto(`/masuk#c=whatsapp&t=${expired}`);
+  await expectExpiredLogin(page);
+  // The plain login says nothing about a link.
+  await page.goto("/login");
+  await expect(page.getByText("Tautan masuk sudah kedaluwarsa")).toHaveCount(0);
   await context.close();
 
   // The login lives on the play origin only (host gating, security review L2), with the play nonce CSP.

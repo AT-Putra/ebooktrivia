@@ -639,9 +639,10 @@ test.describe("the shared help block", () => {
     await page.goto(`${ORDER_ORIGIN}/${newPublicId()}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Halaman tidak ditemukan");
     await expect(page.getByTestId("help-block")).toHaveCount(0);
-    // An invalid login link says what is wrong, and does not point to a block that is not there.
+    // An invalid login link goes to the login, which says what is wrong and does not point to a block that is not there.
     await page.goto(`${PLAY_ORIGIN}/masuk`);
-    await expect(page.getByRole("heading", { name: "Tautan tidak berlaku" })).toBeVisible();
+    await page.waitForURL(`${PLAY_ORIGIN}/login?link=expired`);
+    await expect(page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa" })).toBeVisible();
     await expect(page.getByTestId("help-block")).toHaveCount(0);
     expect(await page.locator("body").innerText()).not.toContain("Hubungi CS");
     await context.close();
@@ -703,7 +704,8 @@ test.describe("the shared help block", () => {
   test("the not-found page, the order lookup and the login pages have it too, in the same place and without an order code", async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
-    for (const url of [`${ORDER_ORIGIN}/${newPublicId()}`, `${ORDER_ORIGIN}/`, `${PLAY_ORIGIN}/login`, `${PLAY_ORIGIN}/masuk`]) {
+    // (/masuk without a working link only goes on to /login: the next test follows it there.)
+    for (const url of [`${ORDER_ORIGIN}/${newPublicId()}`, `${ORDER_ORIGIN}/`, `${PLAY_ORIGIN}/login`]) {
       await page.goto(url);
       await expect(page.getByTestId("help-block"), url).toHaveCount(1);
       expect(await lastInMain(page), url).toBe("help-block");
@@ -715,12 +717,14 @@ test.describe("the shared help block", () => {
     await context.close();
   });
 
-  test("an invalid login link says to contact CS below, above the block", async ({ browser }) => {
+  test("an invalid login link goes to the login, which says the link expired, above the block (no CS line of its own)", async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     await page.goto(`${PLAY_ORIGIN}/masuk`);
-    await expect(page.getByRole("heading", { name: "Tautan tidak berlaku" })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Hubungi CS di bawah." })).toBeVisible();
+    await page.waitForURL(`${PLAY_ORIGIN}/login?link=expired`);
+    const notice = page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa" });
+    await expect(notice).toBeVisible();
+    await expect(notice).not.toContainText("Hubungi CS");
     expect(await lastInMain(page)).toBe("help-block");
     await context.close();
   });

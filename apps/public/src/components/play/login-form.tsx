@@ -7,6 +7,8 @@
 // a11y: every input has a visible label and a hint; errors sit next to their field (aria-invalid +
 // aria-describedby) and are announced; focus moves to the code field, and to a field that has an error;
 // the code field is autocomplete=one-time-code with a numeric keypad; 44 px targets; works at 375 px.
+// A correct code goes straight to the trivia home. A magic link that no longer works lands here
+// (LINK_EXPIRED_PATH), and the phone step says so.
 import { createCap, type CapSolver, type CapWindow } from "@ebooktrivia/sdk/cap";
 import { normalizeIdMobile } from "@ebooktrivia/core/phone";
 import { Button } from "@ebooktrivia/ui/components/button";
@@ -16,8 +18,7 @@ import { CircleNotchIcon } from "@phosphor-icons/react";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { t } from "../../lib/t.ts";
 import { useHelpShown } from "../help/cs-context.tsx";
-import { type ApiAnswer, postJson } from "./api.ts";
-import { SignedInPanel } from "./signed-in-panel.tsx";
+import { AFTER_LOGIN_PATH, type ApiAnswer, postJson } from "./api.ts";
 
 type Step = "phone" | "code";
 
@@ -40,7 +41,7 @@ function Spinner() {
   return <CircleNotchIcon aria-hidden="true" size={18} weight="bold" className="motion-safe:animate-spin" />;
 }
 
-export function LoginForm() {
+export function LoginForm({ linkExpired = false }: { readonly linkExpired?: boolean }) {
   const helpShown = useHelpShown();
   const [step, setStep] = useState<Step>("phone");
   const [phone, setPhone] = useState("");
@@ -49,7 +50,6 @@ export function LoginForm() {
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [signedIn, setSignedIn] = useState<{ readonly phoneMasked: string | null } | null>(null);
   const [resendAt, setResendAt] = useState(0);
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -142,8 +142,8 @@ export function LoginForm() {
     solver().spent();
     solver().warm();
     if (answer.status === 200) {
-      const masked = answer.body["phone_masked"];
-      setSignedIn({ phoneMasked: typeof masked === "string" ? masked : null });
+      // replace: Back does not return to the code step of a login that is done. busy stays on while the page loads.
+      window.location.replace(AFTER_LOGIN_PATH);
       return;
     }
     setBusy(false);
@@ -207,14 +207,17 @@ export function LoginForm() {
 
   const waitSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
-  if (signedIn !== null) return <SignedInPanel phoneMasked={signedIn.phoneMasked} />;
-
   return (
     <section aria-labelledby="login-title" className="flex w-full max-w-[420px] flex-col gap-5 rounded-2xl bg-card p-4 text-card-foreground shadow-lg md:p-8">
       <header className="flex flex-col gap-2">
         <h1 id="login-title" className="font-heading text-2xl leading-tight">
           {step === "phone" ? t("login.title") : t("login.codeTitle")}
         </h1>
+        {step === "phone" && linkExpired ? (
+          <p role="status" className="rounded-lg bg-warning-soft px-3 py-2 text-base text-warning-soft-foreground">
+            {t("login.linkExpired")}
+          </p>
+        ) : null}
         <p className="text-base" aria-live="polite">
           {step === "phone" ? t("login.intro") : t("login.codeSent", { phone: e164 })}
         </p>

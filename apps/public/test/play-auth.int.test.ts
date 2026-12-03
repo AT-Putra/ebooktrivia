@@ -25,6 +25,7 @@ import { createPlayDb } from "../src/lib/play/db.ts";
 import {
   handleLogout,
   handleMagicLink,
+  handleMagicLinkCheck,
   handleMagicLinkResend,
   handleOtpRequest,
   handleOtpVerify,
@@ -389,6 +390,7 @@ describe("Origin checks on every mutation", () => {
       () => handleOtpRequest(deps, playRequest("/api/v1/play/auth/otp", { phone: uniquePhone() }, { origin })),
       () => handleOtpVerify(deps, playRequest("/api/v1/play/auth/otp/verify", { phone: uniquePhone(), code: "123456" }, { origin })),
       () => handleMagicLink(deps, playRequest("/api/v1/play/auth/magic-link", { channel: "email", token: "x" }, { origin })),
+      () => handleMagicLinkCheck(deps, playRequest("/api/v1/play/auth/magic-link/check", { channel: "email", token: "x" }, { origin })),
       () => handleLogout(deps, playRequest("/api/v1/play/auth/logout", undefined, { origin })),
       () => handlePlayCap(deps, "challenge", playRequest("/api/v1/play/cap/challenge", undefined, { origin })),
       () => handlePlayCap(deps, "redeem", playRequest("/api/v1/play/cap/redeem", {}, { origin })),
@@ -826,6 +828,40 @@ describe("magic links (confirm by POST; US-025 issues them)", () => {
       const ip = freshIp();
       expect((await consume(deps, "email", "x".repeat(43), { ip })).status).toBe(400);
       expect((await consume(deps, "email", "x".repeat(43), { ip })).status).toBe(429);
+    });
+  });
+
+  const check = (deps: PlayDeps, channel: string, token: string, options: Req = {}) => handleMagicLinkCheck(deps, playRequest("/api/v1/play/auth/magic-link/check", { channel, token }, options));
+
+  it("the check tells a working link from an expired, used, wrong-channel or broken one, and uses nothing up", async () => {
+    const { id } = await player(true);
+    const deps = playDeps();
+    const emailToken = await issued(id, "email");
+    const expiredToken = await issued(id, "whatsapp");
+    await root`UPDATE magic_links SET expires_at = clock_timestamp() - interval '1 second' WHERE player_id = ${id} AND channel = 'whatsapp'`;
+    const valid = async (channel: string, token: string): Promise<unknown> => {
+      const response = await check(deps, channel, token);
+      expect(response.status).toBe(200);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      return ((await response.json()) as { valid: unknown }).valid;
+    };
+    expect(await valid("email", emailToken)).toBe(true);
+    expect(await valid("email", emailToken)).toBe(true);
+    expect((await one(root<{ c: boolean }[]>`SELECT consumed_at IS NOT NULL AS c FROM magic_links WHERE player_id = ${id} AND channel = 'email'`)).c).toBe(false);
+    for (const [channel, token] of [["whatsapp", emailToken], ["whatsapp", expiredToken], ["email", "not-a-token"], ["sms", emailToken]] as const) {
+      expect(await valid(channel, token), `${channel} ${token}`).toBe(false);
+    }
+    expect((await consume(deps, "email", emailToken)).status).toBe(200);
+    expect(await valid("email", emailToken)).toBe(false);
+  });
+
+  it("the check has its own per-client limit, apart from the login's", async () => {
+    await withSettings({ "otp.ip_cap": 1, "otp.max_attempts": 1 }, async () => {
+      const deps = playDeps();
+      const ip = freshIp();
+      expect((await check(deps, "email", "x".repeat(43), { ip })).status).toBe(200);
+      expect((await check(deps, "email", "x".repeat(43), { ip })).status).toBe(429);
+      expect((await consume(deps, "email", "x".repeat(43), { ip })).status).toBe(400);
     });
   });
 });

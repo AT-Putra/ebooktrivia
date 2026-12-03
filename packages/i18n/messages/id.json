@@ -11,7 +11,7 @@
     "errorBody": "Terjadi gangguan saat memuat halaman ini. Coba lagi sebentar lagi."
   },
   "leaderboard": {
-    "title": "Papan Peringkat",
+    "title": "Daftar Peringkat",
     "refresh": "Perbarui",
     "refreshing": "Memuat…",
     "updatedAgo": "Diperbarui {ago}",
@@ -30,12 +30,12 @@
     "captionTop": "10 pemain teratas dan peringkatmu",
     "rankPrize": "Peringkat {n}, hadiah {prize}",
     "captionTopN": "{n} pemain teratas dan peringkatmu",
-    "empty": "Belum ada pemain di papan peringkat.",
+    "empty": "Belum ada pemain di daftar peringkat.",
     "notPlayed": "Belum bermain",
     "ofPlayers": "dari {n} pemain",
     "rateLimited": "Terlalu sering diperbarui. Coba lagi dalam {seconds} detik.",
-    "failed": "Papan peringkat gagal dimuat. Coba lagi.",
-    "penaltyNote": "Waktu termasuk penalti set yang belum dimainkan."
+    "failed": "Daftar peringkat gagal dimuat. Coba lagi.",
+    "penaltyNote": "Waktu tercantum adalah waktu peserta bermain kuis trivia dan waktu penalti karena belum atau tidak menjawab seri trivia, di setiap seri trivia yang tidak dijawab akan mendapat penalti tambahan waktu."
   },
   "trivia": {
     "pageTitle": "Trivia",
@@ -58,14 +58,14 @@
       "email": "Email",
       "score": "Skor",
       "totalTime": "Total waktu",
-      "setsCompleted": "Set selesai",
+      "setsCompleted": "Seri trivia selesai",
       "rank": "Peringkat",
-      "nextUnlock": "Set berikutnya terbuka dalam {countdown}",
-      "unlockSchedule": "Set baru terbuka setiap pukul 00.00 WIB"
+      "nextUnlock": "Seri trivia berikutnya terbuka dalam {countdown}",
+      "unlockSchedule": "Seri trivia baru terbuka setiap pukul 00.00 WIB"
     },
     "grid": {
-      "title": "Daftar Set",
-      "set": "Set {n}",
+      "title": "Daftar Seri Trivia",
+      "set": "Seri Trivia {n}",
       "play": "Main",
       "resume": "Lanjutkan",
       "next": "Berikutnya",
@@ -76,8 +76,8 @@
       "unlocksIn": "Terbuka dalam {when}",
       "unlocksOn": "Terbuka {date} 00.00 WIB",
       "inDays": "{n} hari",
-      "ariaLocked": "Set {n}, terkunci, {label}",
-      "ariaCompleted": "Set {n}, selesai, skor {score} dari {max}"
+      "ariaLocked": "Seri Trivia {n}, terkunci, {label}",
+      "ariaCompleted": "Seri Trivia {n}, selesai, skor {score} dari {max}"
     },
     "sets": {
       "culture": "Budaya",
@@ -91,9 +91,9 @@
       "pageTitle": "{program} | Trivia",
       "noProgramTitle": "Belum ada program untukmu",
       "noProgramBody": "Program trivia muncul di sini setelah pembayaran ebook-mu berhasil.",
-      "closedNotice": "Masa bermain program ini sudah berakhir. Set tidak bisa dimainkan lagi.",
+      "closedNotice": "Masa bermain program ini sudah berakhir. Seri trivia tidak bisa dimainkan lagi.",
       "questions": "{n} soal",
-      "allUnlocked": "Semua set sudah terbuka.",
+      "allUnlocked": "Semua seri trivia sudah terbuka.",
       "noRank": "Belum ada",
       "prizeRanks": "Juara {from}–{to}",
       "prizeRank": "Juara {n}",
@@ -117,8 +117,8 @@
     }
   },
   "play": {
-    "title": "Set {n}",
-    "exit": "Keluar dari set",
+    "title": "Seri Trivia {n}",
+    "exit": "Keluar dari seri trivia",
     "exitWarning": "Waktu tetap berjalan",
     "progress": "Soal {current} dari {total}",
     "timerLabel": "Sisa waktu {n} detik",
@@ -133,17 +133,17 @@
     "explanation": "Penjelasan",
     "next": "Lanjut",
     "seeResult": "Lihat hasil",
-    "resultTitle": "Set selesai",
+    "resultTitle": "Seri trivia selesai",
     "resultScore": "Skor",
     "resultTime": "Total waktu",
     "resultRank": "Peringkat",
-    "backToSets": "Kembali ke daftar set",
+    "backToSets": "Kembali ke daftar seri trivia",
     "demoNote": "Demo mockup: soal contoh, tidak ada data yang dikirim.",
     "live": {
-      "pageTitle": "Set {n} | Trivia",
-      "introTitle": "Set {n}: {title}",
+      "pageTitle": "Seri Trivia {n} | Trivia",
+      "introTitle": "Seri Trivia {n}: {title}",
       "introBody": "{count} soal. Setiap soal punya batas waktunya sendiri.",
-      "introWarning": "Setelah kamu mulai, waktu tetap berjalan walau halaman ditutup. Setiap set hanya bisa dimainkan sekali.",
+      "introWarning": "Setelah kamu mulai, waktu tetap berjalan walau halaman ditutup. Setiap seri trivia hanya bisa dimainkan sekali.",
       "start": "Mulai",
       "starting": "Memulai…",
       "loading": "Memuat soal…",
@@ -154,8 +154,8 @@
       "tooLate": "Waktu habis, jawabanmu tidak tercatat.",
       "closedTitle": "Masa bermain sudah berakhir",
       "closedBody": "Soal tidak bisa dimainkan lagi.",
-      "lockedTitle": "Set ini belum terbuka",
-      "lockedBody": "Kembali ke daftar set untuk melihat jadwal buka.",
+      "lockedTitle": "Seri trivia ini belum terbuka",
+      "lockedBody": "Kembali ke daftar seri trivia untuk melihat jadwal buka.",
       "errorTitle": "Terjadi gangguan",
       "errorBody": "Koneksi atau layanan sedang bermasalah. Coba lagi.",
       "retry": "Coba lagi",
@@ -268,6 +268,7 @@
   "legal": {
     "terms": "Syarat dan Ketentuan",
     "privacy": "Kebijakan Privasi",
+    "footerNav": "Dokumen hukum",
     "version": "Versi {version}",
     "published": "Diterbitkan {date}"
   },
@@ -316,12 +317,13 @@
   "login": {
     "pageTitle": "Masuk",
     "title": "Masuk ke Trivia",
-    "intro": "Masukkan nomor WhatsApp yang kamu pakai saat membeli ebook. Kami kirim kode 6 digit lewat WhatsApp.",
+    "intro": "Masukkan nomor WhatsApp yang kamu pakai saat membeli ebook. Kode OTP akan dikirimkan ke nomor WhatsApp terdaftar.",
+    "linkExpired": "Tautan masuk sudah kedaluwarsa atau sudah dipakai. Masuk dengan kode OTP di bawah.",
     "phoneLabel": "Nomor WhatsApp",
     "phoneHint": "Contoh: 0812 3456 7890",
     "sendCode": "Kirim kode",
     "sending": "Mengirim…",
-    "codeTitle": "Masukkan kode",
+    "codeTitle": "Masukkan kode OTP",
     "codeSent": "Jika {phone} terdaftar sebagai nomor pembeli, kode 6 digit sudah kami kirim lewat WhatsApp. Kode berlaku 5 menit.",
     "codeLabel": "Kode OTP",
     "codeHint": "6 digit angka dari pesan WhatsApp",
@@ -331,11 +333,6 @@
     "resendIn": "Kirim ulang dalam {seconds} detik",
     "changeNumber": "Ganti nomor",
     "magicLinkHint": "Punya tautan masuk dari WhatsApp atau email? Buka tautan itu untuk masuk tanpa kode.",
-    "signedInTitle": "Berhasil masuk",
-    "signedInAs": "Masuk sebagai {phone}",
-    "signedInHint": "Pastikan ini nomor WhatsApp-mu. Kalau bukan, keluar lalu masuk dengan nomormu sendiri.",
-    "openTrivia": "Buka trivia",
-    "notYou": "Bukan kamu? Keluar",
     "errors": {
       "phoneInvalid": "Nomor WhatsApp tidak valid. Pakai nomor Indonesia, contoh 0812 3456 7890.",
       "codeInvalid": "Kode harus 6 digit angka.",
@@ -355,8 +352,7 @@
     "body": "Tekan tombol di bawah untuk masuk ke Trivia Arena. Tautan ini hanya bisa dipakai sekali.",
     "confirm": "Masuk sekarang",
     "confirming": "Memproses…",
-    "invalidTitle": "Tautan tidak berlaku",
-    "invalidBody": "Tautan ini sudah dipakai, kedaluwarsa, atau tidak lengkap. Masuk dengan kode WhatsApp saja.",
+    "checking": "Memeriksa tautan…",
     "toLogin": "Masuk dengan kode WhatsApp",
     "noScript": "Aktifkan JavaScript untuk masuk dengan tautan ini."
   },

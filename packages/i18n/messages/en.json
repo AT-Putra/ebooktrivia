@@ -35,7 +35,7 @@
     "ofPlayers": "of {n} players",
     "rateLimited": "Refreshed too often. Try again in {seconds} seconds.",
     "failed": "The leaderboard did not load. Try again.",
-    "penaltyNote": "The time includes the penalty of the sets not played yet."
+    "penaltyNote": "The time shown is the time the player spent on the trivia plus the penalty time for trivia series not answered (yet): every trivia series not answered adds penalty time."
   },
   "trivia": {
     "pageTitle": "Trivia",
@@ -268,6 +268,7 @@
   "legal": {
     "terms": "Terms and Conditions",
     "privacy": "Privacy Policy",
+    "footerNav": "Legal documents",
     "version": "Version {version}",
     "published": "Published {date}"
   },
@@ -316,12 +317,13 @@
   "login": {
     "pageTitle": "Sign in",
     "title": "Sign in to Trivia",
-    "intro": "Enter the WhatsApp number you used to buy the ebook. We send a 6-digit code by WhatsApp.",
+    "intro": "Enter the WhatsApp number you used to buy the ebook. The OTP code will be sent to the registered WhatsApp number.",
+    "linkExpired": "That sign-in link has expired or was already used. Sign in with an OTP code below.",
     "phoneLabel": "WhatsApp number",
     "phoneHint": "Example: 0812 3456 7890",
     "sendCode": "Send code",
     "sending": "Sending…",
-    "codeTitle": "Enter the code",
+    "codeTitle": "Enter the OTP code",
     "codeSent": "If {phone} is a buyer's number, we have sent a 6-digit code by WhatsApp. The code is valid for 5 minutes.",
     "codeLabel": "OTP code",
     "codeHint": "6 digits from the WhatsApp message",
@@ -331,11 +333,6 @@
     "resendIn": "Resend in {seconds} seconds",
     "changeNumber": "Change number",
     "magicLinkHint": "Have a sign-in link from WhatsApp or e-mail? Open it to sign in without a code.",
-    "signedInTitle": "Signed in",
-    "signedInAs": "Signed in as {phone}",
-    "signedInHint": "Make sure this is your WhatsApp number. If it is not, sign out and sign in with your own number.",
-    "openTrivia": "Open the trivia",
-    "notYou": "Not you? Sign out",
     "errors": {
       "phoneInvalid": "Invalid WhatsApp number. Use an Indonesian number, e.g. 0812 3456 7890.",
       "codeInvalid": "The code must be 6 digits.",
@@ -355,8 +352,7 @@
     "body": "Press the button below to sign in to Trivia Arena. This link works once.",
     "confirm": "Sign in now",
     "confirming": "Working…",
-    "invalidTitle": "This link does not work",
-    "invalidBody": "This link was already used, has expired or is incomplete. Sign in with a WhatsApp code instead.",
+    "checking": "Checking the link…",
     "toLogin": "Sign in with a WhatsApp code",
     "noScript": "Turn on JavaScript to sign in with this link."
   },

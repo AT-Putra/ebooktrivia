@@ -114,7 +114,6 @@ async function signedIn(browser: Browser): Promise<{ context: BrowserContext; pa
   const page = await context.newPage();
   await page.goto(`/masuk#c=whatsapp&t=${token}`);
   await page.getByRole("button", { name: "Masuk sekarang" }).click();
-  await page.getByRole("link", { name: "Buka trivia" }).click();
   await page.waitForURL(`${play.url}/${play.programSlug}`);
   return { context, page };
 }
@@ -144,12 +143,12 @@ test("the grid shows a set's uploaded thumbnail and the generic art for a set wi
   await expect(page.getByRole("heading", { level: 1, name: "Trivia Bergambar" })).toBeVisible();
 
   // Set 1 has a thumbnail: the tile shows it (through the owning row, the upload id in the URL), decoded.
-  const tile1 = page.getByRole("listitem").filter({ hasText: "Set 1" }).filter({ hasText: "Bergambar" });
+  const tile1 = page.getByRole("listitem").filter({ hasText: "Seri Trivia 1" }).filter({ hasText: "Bergambar" });
   const thumbnail = tile1.locator("img").first();
   await expect(thumbnail).toHaveAttribute("src", `/api/v1/play/img/set/${content.setWithThumbnail}/${content.thumbnail}.webp`);
   await expectDecoded(thumbnail);
   // Set 2 has none: the generic art of the asset pipeline (and no uploaded picture).
-  const tile2 = page.getByRole("listitem").filter({ hasText: "Set 2" }).filter({ hasText: "Tanpa Gambar" });
+  const tile2 = page.getByRole("listitem").filter({ hasText: "Seri Trivia 2" }).filter({ hasText: "Tanpa Gambar" });
   await expect(tile2.locator("img[src^='/api/v1/play/img/']")).toHaveCount(0);
   await expect(tile2.locator("img").first()).toHaveAttribute("src", /^\/assets\/set-[a-z]+\/set-[a-z]+@1x\.webp$/);
 
@@ -349,7 +348,7 @@ test("the prize grid is one column below xl and three from xl, the cards of a ro
 test("the question screen shows no picture, even for a question that has one in the database", async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page } = await signedIn(browser);
-  await page.getByRole("link", { name: /Set 1/ }).click();
+  await page.getByRole("link", { name: /Seri Trivia 1/ }).click();
   await page.waitForURL(`${play.url}/${play.programSlug}/set/1`);
   const served = page.waitForResponse((r) => r.url().endsWith("/api/v1/play/attempts/current") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Mulai" }).click();

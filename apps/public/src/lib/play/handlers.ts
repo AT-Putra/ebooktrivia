@@ -4,6 +4,7 @@
 //   POST /api/v1/play/auth/otp               request a code        200 {v:1,status:"sent",resend_after_seconds}
 //   POST /api/v1/play/auth/otp/verify        log in with the code  200 {v:1,ok:true,phone_masked} + __Host-play_session
 //   POST /api/v1/play/auth/magic-link        log in with a link    200 {v:1,ok:true,phone_masked} + __Host-play_session
+//   POST /api/v1/play/auth/magic-link/check  does the link work?   200 {v:1,valid} (uses nothing up)
 //   POST /api/v1/play/auth/magic-link/resend send a new link (US-027) 200 {v:1,status:"sent"} (every phone alike)
 //   POST /api/v1/play/auth/logout            end the session       200 {v:1,ok:true}, cookie expired
 //   POST /api/v1/play/auth/logout-all        end EVERY session of the player (US-027) 200 {v:1,ok:true}, cookie expired
@@ -13,9 +14,9 @@
 // Errors: 400 validation (+fields) | 400 invalid_code | 400 invalid_link | 401 unauthenticated | 403 origin |
 // 403 captcha | 429 rate_limited (Retry-After) | 503 unavailable (PostgreSQL, Valkey or a setting missing:
 // fail closed). The question flow (lib/play/trivia.ts, US-027) adds 403 forbidden and 409 locked | closed |
-// already_answered | not_served | too_late | empty_set. A login answers with the signed-in player's phone MASKED (player_login_label, "0812-3456-****"),
-// which the page shows, so that someone who opened another person's forwarded link sees whose account it is
-// (login CSRF, security review L5).
+// already_answered | not_served | too_late | empty_set. A login answers with the signed-in player's phone MASKED (player_login_label, "0812-3456-****").
+// Owner decision 2026-12-03: the pages no longer stop on a "signed in as" panel (security review L5) and go straight to the
+// trivia home, whose profile card shows the signed-in player's own number.
 //
 // ENUMERATION (plan §10, AC "identical response"): the OTP request is answered from what the CLIENT sent
 // alone, the phone's format, the Cap token and the rate limits, all of which are the same for every phone;
@@ -49,7 +50,7 @@
 // reads the session any other way.
 import { randomUUID } from "node:crypto";
 import type { CapProvider } from "@ebooktrivia/adapters";
-import { hashMagicLinkToken, isMagicLinkChannel, normalizeIdMobile } from "@ebooktrivia/core";
+import { hashMagicLinkToken, isMagicLinkChannel, type MagicLinkChannel, normalizeIdMobile } from "@ebooktrivia/core";
 import { SDK_LIMITS } from "@ebooktrivia/core/sdk-contract";
 import type { SecretSealer } from "@ebooktrivia/crypto";
 import { clientIp, throttleBucket, throttleBucket48 } from "@ebooktrivia/edge";
@@ -291,7 +292,7 @@ export async function handleOtpRequest(deps: PlayDeps, request: Request): Promis
 }
 
 /** Counts one verify-or-link attempt per client (/48, IP); a refusal is the answer to return. */
-async function attemptLimit(deps: PlayDeps, request: Request, kind: "verify" | "magic"): Promise<Response | null> {
+async function attemptLimit(deps: PlayDeps, request: Request, kind: "verify" | "magic" | "magic_check"): Promise<Response | null> {
   const settings = await loadOtpSettings(deps.sql);
   const limits = clientLimits(`otp:${kind}`, request.headers, settings["otp.ip_cap"] * settings["otp.max_attempts"], settings["otp.ip_window_seconds"] * 1000);
   const decision = await hitRateLimits(deps.valkey, limits);
@@ -364,20 +365,48 @@ export async function handleOtpVerify(deps: PlayDeps, request: Request): Promise
 // ---------------------------------------------------------------------------------------------
 // Magic link (the POST behind the confirm page; the GET page itself changes nothing)
 
+/** The `{channel, token}` body of the magic-link POSTs, as the token's hash; null when it is not a link. */
+async function readMagicLink(request: Request): Promise<{ readonly tokenHash: Buffer; readonly channel: MagicLinkChannel } | null> {
+  const body = await readJsonBody(request, MAX_BODY_BYTES);
+  const channel = body.ok ? stringField(body.value, "channel", 16) : null;
+  const token = body.ok ? stringField(body.value, "token", 64) : null;
+  const tokenHash = token === null ? null : hashMagicLinkToken(token);
+  return tokenHash === null || !isMagicLinkChannel(channel) ? null : { tokenHash, channel };
+}
+
+/**
+ * POST /api/v1/play/auth/magic-link/check: whether a link still works, WITHOUT using it up (magic_link_login_user,
+ * the login's own peek). The confirm page asks first, so an expired, used or replaced link goes straight to the OTP
+ * login; a valid one still waits for the click. Its own per-client budget, the size of the login's: a check on every
+ * open of the link must not use up the logins of players behind one carrier address (CGNAT).
+ */
+export async function handleMagicLinkCheck(deps: PlayDeps, request: Request): Promise<Response> {
+  const route = "play.magic_link_check";
+  if (!sameOrigin(deps, request)) return playError("origin");
+  try {
+    const limited = await attemptLimit(deps, request, "magic_check");
+    if (limited !== null) return limited;
+    const link = await readMagicLink(request);
+    if (link === null) return playJson(200, { v: 1, valid: false });
+    const [row] = await deps.sql<{ auth_user_id: string | null }[]>`SELECT public.magic_link_login_user(${link.tokenHash}, ${link.channel}) AS auth_user_id`;
+    return playJson(200, { v: 1, valid: (row?.auth_user_id ?? null) !== null });
+  } catch (error) {
+    return failure(deps.log, route, error);
+  }
+}
+
 export async function handleMagicLink(deps: PlayDeps, request: Request): Promise<Response> {
   const route = "play.magic_link";
   if (!sameOrigin(deps, request)) return playError("origin");
   try {
     const limited = await attemptLimit(deps, request, "magic");
     if (limited !== null) return limited;
-    const body = await readJsonBody(request, MAX_BODY_BYTES);
-    const channel = body.ok ? stringField(body.value, "channel", 16) : null;
-    const token = body.ok ? stringField(body.value, "token", 64) : null;
-    const tokenHash = token === null ? null : hashMagicLinkToken(token);
-    if (tokenHash === null || !isMagicLinkChannel(channel)) {
+    const link = await readMagicLink(request);
+    if (link === null) {
       deps.log("info", "play.refused", { route, reason: "invalid_link" });
       return playError("invalid_link");
     }
+    const { tokenHash, channel } = link;
     let login: { readonly authUserId: string; readonly setCookies: string[] };
     try {
       const result = await deps.auth.api.playerMagicLinkLogin({ body: { tokenHash: tokenHash.toString("hex"), channel }, headers: authHeaders(request.headers, false), returnHeaders: true });

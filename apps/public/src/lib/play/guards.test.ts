@@ -25,6 +25,7 @@ const LOGIN_ROUTES = [
   "app/api/v1/play/auth/logout/route.ts",
   "app/api/v1/play/auth/logout-all/route.ts",
   "app/api/v1/play/auth/magic-link/route.ts",
+  "app/api/v1/play/auth/magic-link/check/route.ts",
   "app/api/v1/play/auth/magic-link/resend/route.ts",
   "app/api/v1/play/auth/otp/route.ts",
   "app/api/v1/play/auth/otp/verify/route.ts",
@@ -138,7 +139,7 @@ describe("player login guards", () => {
 
   it("every state-changing play handler checks the exact Origin before anything else", () => {
     const handlers = read("lib/play/handlers.ts");
-    for (const name of ["handleOtpRequest", "handleOtpVerify", "handleMagicLink", "handleMagicLinkResend", "handleLogout", "handleLogoutAll", "handlePlayCap"]) {
+    for (const name of ["handleOtpRequest", "handleOtpVerify", "handleMagicLink", "handleMagicLinkCheck", "handleMagicLinkResend", "handleLogout", "handleLogoutAll", "handlePlayCap"]) {
       const body = handlers.slice(handlers.indexOf(`export async function ${name}(`));
       const firstStatements = body.slice(0, body.indexOf("try {"));
       expect(firstStatements, name).toContain('if (!sameOrigin(deps, request)) return playError("origin");');

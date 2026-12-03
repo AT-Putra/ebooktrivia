@@ -1,5 +1,6 @@
 // play.<DOMAIN>/masuk#c=<channel>&t=<token> (US-026): the magic link's confirm page. A GET shows it and
-// changes nothing; only the button POSTs the token (components/play/magic-link-confirm.tsx).
+// changes nothing; a link that no longer works goes on to the OTP login, and only the button POSTs a working
+// one (components/play/magic-link-confirm.tsx).
 import type { Metadata } from "next";
 import { HelpBlock } from "../../../components/help/help-block.tsx";
 import { MagicLinkConfirm } from "../../../components/play/magic-link-confirm.tsx";

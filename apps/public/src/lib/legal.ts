@@ -40,3 +40,12 @@ export async function publishedLegalPage(sql: Sql, request: LegalRequest): Promi
      WHERE p.slug = ${request.program} AND l.kind = ${request.kind} AND l.version = ${request.version} AND l.published_at IS NOT NULL`;
   return row === undefined ? undefined : { title: row.title, body: row.body, version: row.version, publishedAt: row.published_at };
 }
+
+/** The newest PUBLISHED version of each of a program's legal pages (the trivia page's footer links); a kind with none is absent. */
+export async function latestLegalVersions(sql: Sql, programId: string): Promise<Partial<Record<LegalKind, number>>> {
+  const rows = await sql<{ kind: LegalKind; version: number }[]>`
+    SELECT kind, max(version) AS version FROM public.legal_pages
+     WHERE program_id = ${programId} AND published_at IS NOT NULL
+     GROUP BY kind`;
+  return Object.fromEntries(rows.map((row) => [row.kind, row.version]));
+}
