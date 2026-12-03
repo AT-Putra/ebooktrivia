@@ -49,3 +49,6 @@ minimumReleaseAgeExclude:
   # @cap.js/widget 0.1.62 (US-019): the Owner approved this exemption on 2026-11-20. It was published
   # 2026-11-09, inside the 2-week window; it is self-hosted by the SDK build (packages/sdk).
   - "@cap.js/widget@0.1.62"
+  # cross-spawn 7.1.0 (OSV GHSA-ghv9-86vm-4v8m, critical; dev-only, through eslint, execa and other build tools, in no image): the
+  # only fixed release, published 2026-11-28, inside the 2-week window. The Owner approved this exemption on 2026-12-03.
+  - cross-spawn@7.1.0
