@@ -106,7 +106,8 @@ test("the trivia page at 375 px: four cards, the switcher, the WIB countdown; on
   for (const name of ["Daftar Peringkat", "Profil Saya", "Daftar Seri Trivia"]) await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.getByRole("button", { name: /Ganti program/ })).toBeVisible();
   await expect(page.getByText("Juara 2-3")).toBeVisible();
-  await expect(page.getByRole("list", { name: "Hadiah" })).toContainText("Juara 2–3 · 2 pemenang");
+  await expect(page.getByRole("list", { name: "Hadiah" })).toContainText("Pemenang 2–3");
+  await expect(page.getByRole("list", { name: "Hadiah" })).not.toContainText(/\d pemenang/);
   await expect(page.getByText(/Seri trivia berikutnya terbuka dalam/)).toBeVisible();
   // The profile (Owner decision 2026-11-25): the player's OWN name, WhatsApp number and e-mail in full; no "Tepatnya ..." line any more.
   const [me] = await play.sql<{ name: string; email: string; phone: string }[]>`SELECT name, email, phone FROM players WHERE id = ${playerId}`;
@@ -268,8 +269,8 @@ test("the login page sends a new login link on request: the same copy for every 
     const page = await context.newPage();
     await page.goto("/login");
     await page.getByLabel("Nomor WhatsApp").fill(`0${phone.slice(3)}`);
-    await page.getByRole("button", { name: "Kirim tautan masuk" }).click();
-    const notice = page.getByRole("status").filter({ hasText: "tautan masuk baru sudah kami kirim lewat WhatsApp dan email" });
+    await page.getByRole("button", { name: "Kirim link masuk" }).click();
+    const notice = page.getByRole("status").filter({ hasText: "link masuk baru sudah kami kirim lewat WhatsApp dan email" });
     await expect(notice).toBeVisible({ timeout: 60_000 });
     texts.push((await notice.innerText()).replace(phone, "<phone>"));
     await expectAccessible(page);

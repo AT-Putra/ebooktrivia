@@ -176,16 +176,16 @@ test("the grid shows a set's uploaded thumbnail and the generic art for a set wi
   const tierTwoUrl = `/api/v1/play/img/prize/${content.tierTwo}/${content.prizeTwo}.webp`;
   const one = cards.filter({ hasText: "Hadiah utama" });
   await expect(one).toHaveCount(1);
-  // A one-place tier shows only its rank: the winner count would repeat it.
-  await expect(one.locator(".flex-wrap.items-center")).toHaveText("Juara 1");
-  await expect(one).not.toContainText("pemenang");
+  // Every tier shows only its rank, never the number of winners (Owner decision 2026-12-03).
+  await expect(one.locator(".flex-wrap.items-center")).toHaveText("Pemenang 1");
+  await expect(list).not.toContainText(/\d pemenang/);
   const slot = one.getByTestId("prize-picture").locator("img");
   await expect(slot).toHaveAttribute("src", tierOneUrl);
   await expect(slot).toHaveAttribute("alt", "");
   await expectDecoded(slot);
   expect(await slot.evaluate((el) => getComputedStyle(el).objectFit)).toBe("contain");
   await expect(page.locator(`img[src="${tierOneUrl}"]`)).toHaveCount(1);
-  const two = cards.filter({ hasText: "Juara 2–3 · 2 pemenang" });
+  const two = cards.filter({ hasText: "Pemenang 2–3" });
   const twoImage = two.getByTestId("prize-picture").locator("img");
   await expect(twoImage).toHaveAttribute("src", tierTwoUrl);
   await expectDecoded(twoImage);
@@ -193,7 +193,7 @@ test("the grid shows a set's uploaded thumbnail and the generic art for a set wi
   await expect(page.locator(`img[src="${tierTwoUrl}"]`)).toHaveCount(1);
   // The tier without a picture: the built-in placeholder in the same frame (one on the page), and no medal in the frame; the medal
   // is on the rank line of every card.
-  const three = cards.filter({ hasText: "Juara 4–6 · 3 pemenang" });
+  const three = cards.filter({ hasText: "Pemenang 4–6" });
   const placeholder = three.getByTestId("prize-picture").locator("img");
   await expect(placeholder).toHaveAttribute("src", /^\/assets\/prize-placeholder\/prize-placeholder@1x\.webp$/);
   await expect(placeholder).toHaveAttribute("alt", "");
@@ -214,13 +214,10 @@ test("the grid shows a set's uploaded thumbnail and the generic art for a set wi
   expect(await two.locator("[data-slot='badge']").allTextContents()).toEqual(["Rp 500.000"]);
   expect(await three.locator("[data-slot='badge']").allTextContents()).toEqual(["Rp 100.000"]);
   for (const pill of await list.locator("[data-slot='badge']").all()) expect((await pill.boundingBox())?.height ?? 99).toBeLessThan(30);
-  // The rank line is ONE line on a phone ("Juara 4–6 · 3 pemenang" at 375 px); where it ever has to break it does so only between
-  // its two parts (each part is one line), and the medal is on the first.
+  // The rank line ("Pemenang 4–6") is ONE line on a phone, the medal beside the label.
   for (const card of [one, two, three]) {
     expect((await card.locator(".flex-wrap.items-center").boundingBox())?.height ?? 99).toBeLessThan(26);
-    const [label, winners] = await card.locator(".flex-wrap.items-center > span").all();
-    const labelBox = await label?.boundingBox();
-    expect((await winners?.boundingBox())?.height ?? 0).toBeLessThan(26);
+    const labelBox = await card.locator(".flex-wrap.items-center > span").boundingBox();
     expect(labelBox?.height ?? 99).toBeLessThan(26);
     const medal = await card.locator("svg[aria-hidden='true']").boundingBox();
     expect(medal?.y ?? -1).toBeGreaterThanOrEqual((labelBox?.y ?? 0) - 1);
@@ -229,7 +226,7 @@ test("the grid shows a set's uploaded thumbnail and the generic art for a set wi
   const badge = two.getByText("Rp 500.000");
   const badgeBox = await badge.boundingBox();
   expect(badgeBox?.height ?? 99).toBeLessThan(30);
-  const rankLine = await two.getByText("Juara 2–3 · 2 pemenang").boundingBox();
+  const rankLine = await two.getByText("Pemenang 2–3").boundingBox();
   const nameLine = await two.getByText("Juara 2-3", { exact: true }).boundingBox();
   expect(badgeBox?.x ?? 0).toBeGreaterThanOrEqual((rankLine?.x ?? 0) - 1);
   expect(nameLine?.y ?? 0).toBeGreaterThan((rankLine?.y ?? 0) + (rankLine?.height ?? 0) - 2);

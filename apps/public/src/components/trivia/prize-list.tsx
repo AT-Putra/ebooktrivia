@@ -1,7 +1,7 @@
 // The prize section of the banner card (live and mockup): the "Hadiah" heading and one grid of prize cards. EVERY tier is the
 // same card: a square picture frame (the tier's uploaded picture shown whole, object-contain; else the built-in placeholder art,
-// which fills the frame), then the rank line (medal, "Juara 2–6 · 5 pemenang"; a one-place tier is only "Juara 1", the winner
-// count would repeat the rank), the name and the pills. Only the rank-1 tier is dressed up (an accent border, a soft gradient, the
+// which fills the frame), then the rank line (medal, "Pemenang 2–6" or "Pemenang 1"; no winner count, Owner decision
+// 2026-12-03), the name and the pills. Only the rank-1 tier is dressed up (an accent border, a soft gradient, the
 // pill "Hadiah utama" before its value). One column below xl (the picture frame, the gap and the padding grow at md: 76 to 112 px,
 // 12 to 16 px, 10 to 12 px, so the rank line fits one line on a phone), 1, 2, 3, 2 (four tiers: 2 + 2), then 3 columns from xl;
 // cards in one row are as tall as the tallest, their contents sit in the middle, and a lone card's content is centred from md.
@@ -49,18 +49,12 @@ function PrizeCard({ tier, position, alone }: { readonly tier: PrizeTierView; re
         )}
       </div>
       <div className="flex min-w-0 flex-col items-start gap-1">
-        {/* Breaks only between the two parts; the medal stays with the rank. */}
+        {/* The medal stays with the rank. */}
         <div className="flex flex-wrap items-center gap-x-1 text-sm font-semibold text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <MedalIcon aria-hidden="true" size={16} weight="fill" className={`shrink-0 ${medalTone(position)}`} />
             {rankLabel(tier)}
           </span>
-          {tier.rankFrom === tier.rankTo ? null : (
-            <>
-              {" "}
-              <span className="whitespace-nowrap">{t("trivia.live.prizeWinners", { n: tier.rankTo - tier.rankFrom + 1 })}</span>
-            </>
-          )}
         </div>
         <span className="text-lg leading-snug font-bold wrap-anywhere">{tier.name}</span>
         {top || tier.valueIdr > 0 ? (

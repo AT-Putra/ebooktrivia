@@ -124,7 +124,7 @@ describe("magic_link.resend", () => {
       ["email", true],
     ]);
     for (const message of sender.sent) {
-      expect(message.text).toMatch(new RegExp(`^Tautan masuk Trivia Arena kamu: ${PLAY_ORIGIN}/masuk#c=${message.channel}&t=[A-Za-z0-9_-]{43}\\n`));
+      expect(message.text).toMatch(new RegExp(`^Link masuk Trivia Arena kamu: ${PLAY_ORIGIN}/masuk#c=${message.channel}&t=[A-Za-z0-9_-]{43}\\n`));
       expect(await wouldLogIn(tokenIn(message), message.channel)).not.toBeNull();
     }
     // In HTML the link's "&" is written "&amp;" (the browser reads it back as "&").
@@ -194,8 +194,8 @@ describe("magic_link.resend", () => {
 
   it("takes its copy and the brand from packages/i18n (common.appName)", () => {
     const message = magicLinkMessage(`${PLAY_ORIGIN}/masuk#c=email&t=${"a".repeat(43)}`);
-    expect(message.subject).toBe(`Tautan masuk ${messages.id.common.appName}`);
-    expect(message.text.startsWith(`Tautan masuk ${messages.id.common.appName} kamu: ${PLAY_ORIGIN}/masuk#c=email&t=`)).toBe(true);
+    expect(message.subject).toBe(`Link masuk ${messages.id.common.appName}`);
+    expect(message.text.startsWith(`Link masuk ${messages.id.common.appName} kamu: ${PLAY_ORIGIN}/masuk#c=email&t=`)).toBe(true);
     expect(message.html).toContain(`>Masuk ke ${messages.id.common.appName}</a>`);
   });
 

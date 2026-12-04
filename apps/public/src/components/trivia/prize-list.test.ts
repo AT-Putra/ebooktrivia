@@ -58,18 +58,17 @@ describe("one card per tier", () => {
     expect(html).not.toContain("<ul");
   });
 
-  it("writes the rank and the winners: 'Juara 2–6' and '· 5 pemenang'; a one-place tier is only 'Juara 1' (the count would repeat the rank)", () => {
+  it("writes only the rank, 'Pemenang 1' or 'Pemenang 2–6', never the number of winners (Owner decision 2026-12-03)", () => {
     const [one, five, two] = cards(render([tier(1, 1), tier(2, 6), tier(7, 8)]));
-    expect(one).toContain("Juara 1");
-    expect(one).not.toContain("pemenang");
-    expect(five).toContain("Juara 2–6");
-    expect(five).toContain("· 5 pemenang");
-    expect(two).toContain("· 2 pemenang");
+    expect(one).toContain("Pemenang 1");
+    expect(five).toContain("Pemenang 2–6");
+    expect(two).toContain("Pemenang 7–8");
+    for (const card of [one, five, two]) expect(card).not.toMatch(/\d pemenang/);
   });
 
-  it("keeps the rank line's medal and label together, and the winners count apart, so it breaks only between the two", () => {
+  it("keeps the rank line's medal and label together, and nothing after them", () => {
     const [, five] = cards(render([tier(1, 1), tier(2, 6)]));
-    expect(five).toMatch(/<span class="inline-flex items-center gap-1\.5 whitespace-nowrap"><svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>Juara 2–6<\/span> <span class="whitespace-nowrap">· 5 pemenang<\/span>/);
+    expect(five).toMatch(/<span class="inline-flex items-center gap-1\.5 whitespace-nowrap"><svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>Pemenang 2–6<\/span><\/div>/);
   });
 
   it("sizes the picture frame 76 px, the gap 12 px and the padding 10 px below md, 112, 16 and 12 px from md (so the rank line fits one line on a phone)", () => {

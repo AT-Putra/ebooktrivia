@@ -139,7 +139,7 @@ test("a magic link: the GET shows a confirm page and consumes nothing; the click
 async function expectExpiredLogin(page: Page): Promise<void> {
   await page.waitForURL(`${PLAY_URL}/login?link=expired`);
   await expect(page.getByRole("heading", { name: "Masuk ke Trivia" })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa atau sudah dipakai." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Link masuk sudah kedaluwarsa atau sudah dipakai." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Masuk sekarang" })).toHaveCount(0);
   await expectAccessible(page);
 }
@@ -160,7 +160,7 @@ test("an expired link, a link on the wrong channel and a broken link go to the l
   await expectExpiredLogin(page);
   // The plain login says nothing about a link.
   await page.goto("/login");
-  await expect(page.getByText("Tautan masuk sudah kedaluwarsa")).toHaveCount(0);
+  await expect(page.getByText("Link masuk sudah kedaluwarsa")).toHaveCount(0);
   await context.close();
 
   // The login lives on the play origin only (host gating, security review L2), with the play nonce CSP.

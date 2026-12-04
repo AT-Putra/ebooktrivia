@@ -152,7 +152,7 @@ export function LoginForm({ linkExpired = false }: { readonly linkExpired?: bool
   }
 
   /**
-   * "Kirim tautan masuk" (US-027, Owner decision): a new login link by WhatsApp and e-mail, the way in when the
+   * "Kirim link masuk" (US-027, Owner decision): a new login link by WhatsApp and e-mail, the way in when the
    * code checks are used up. The answer, and so this copy, is the same for every number.
    */
   async function requestLink(target: string, onError: (message: string) => void): Promise<void> {

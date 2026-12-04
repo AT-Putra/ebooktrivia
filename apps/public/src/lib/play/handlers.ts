@@ -426,7 +426,7 @@ export async function handleMagicLink(deps: PlayDeps, request: Request): Promise
 }
 
 /**
- * "Kirim ulang tautan masuk" (US-027, Owner decision; the recovery path for a player whose code checks an attacker
+ * "Kirim link masuk" (US-027, Owner decision; the recovery path for a player whose code checks an attacker
  * used up): POST {phone, cap_token} -> 200 {v:1,status:"sent"} for EVERY well-formed phone, eligible, not eligible
  * or unknown alike, from what the client sent alone (the same rule as the OTP request): the Origin, the per-client
  * limits, the phone's format, the play-scope Cap token, then the per-phone limit counted for every phone. Only after

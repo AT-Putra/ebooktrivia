@@ -129,7 +129,7 @@ describe("emailMessage", () => {
   it("has no login line without a link, and tolerates a template without a subject", () => {
     const rendered = emailMessage({ subject: null, body: "<p>{nama}</p>" }, { nama: "A", judul_ebook: "B", order_id: "C" }, PLAY);
     expect(rendered.subject).toBe("");
-    expect(rendered.text).not.toContain("tautan");
+    expect(rendered.text).not.toContain("link");
     expect(() => emailMessage({ subject: "s", body: "<p>{link_trivia}</p>" }, { nama: "A", judul_ebook: "B", order_id: "C" }, PLAY)).toThrow(TemplateError);
   });
 });

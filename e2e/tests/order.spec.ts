@@ -642,7 +642,7 @@ test.describe("the shared help block", () => {
     // An invalid login link goes to the login, which says what is wrong and does not point to a block that is not there.
     await page.goto(`${PLAY_ORIGIN}/masuk`);
     await page.waitForURL(`${PLAY_ORIGIN}/login?link=expired`);
-    await expect(page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Link masuk sudah kedaluwarsa" })).toBeVisible();
     await expect(page.getByTestId("help-block")).toHaveCount(0);
     expect(await page.locator("body").innerText()).not.toContain("Hubungi CS");
     await context.close();
@@ -722,7 +722,7 @@ test.describe("the shared help block", () => {
     const page = await context.newPage();
     await page.goto(`${PLAY_ORIGIN}/masuk`);
     await page.waitForURL(`${PLAY_ORIGIN}/login?link=expired`);
-    const notice = page.getByRole("status").filter({ hasText: "Tautan masuk sudah kedaluwarsa" });
+    const notice = page.getByRole("status").filter({ hasText: "Link masuk sudah kedaluwarsa" });
     await expect(notice).toBeVisible();
     await expect(notice).not.toContainText("Hubungi CS");
     expect(await lastInMain(page)).toBe("help-block");

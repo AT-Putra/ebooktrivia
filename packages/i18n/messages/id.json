@@ -35,7 +35,7 @@
     "ofPlayers": "dari {n} pemain",
     "rateLimited": "Terlalu sering diperbarui. Coba lagi dalam {seconds} detik.",
     "failed": "Daftar peringkat gagal dimuat. Coba lagi.",
-    "penaltyNote": "Waktu tercantum adalah waktu peserta bermain kuis trivia dan waktu penalti karena belum atau tidak menjawab seri trivia, di setiap seri trivia yang tidak dijawab akan mendapat penalti tambahan waktu."
+    "penaltyNote": "Waktu tercantum adalah waktu peserta bermain kuis trivia dan waktu penalti karena belum atau tidak menjawab seri trivia. Di setiap seri trivia yang tidak dijawab akan mendapat penalti tambahan waktu."
   },
   "trivia": {
     "pageTitle": "Trivia",
@@ -95,9 +95,8 @@
       "questions": "{n} soal",
       "allUnlocked": "Semua seri trivia sudah terbuka.",
       "noRank": "Belum ada",
-      "prizeRanks": "Juara {from}–{to}",
-      "prizeRank": "Juara {n}",
-      "prizeWinners": "· {n} pemenang",
+      "prizeRanks": "Pemenang {from}–{to}",
+      "prizeRank": "Pemenang {n}",
       "prizeTop": "Hadiah utama",
       "noPrizes": "Hadiah diumumkan oleh penyelenggara.",
       "ended": "Masa bermain telah berakhir",
@@ -222,13 +221,13 @@
     "reloadToCheck": "Muat ulang halaman untuk memeriksa status pembayaran.",
     "unknown": {
       "title": "Pesanan tidak ditemukan",
-      "body": "Buka halaman status dari tautan pembayaranmu atau dari pesan WhatsApp-mu."
+      "body": "Buka halaman status dari link pembayaranmu atau dari pesan WhatsApp-mu."
     },
     "rateLimited": "Terlalu banyak permintaan. Tunggu sebentar, lalu coba lagi.",
     "unavailable": "Layanan sedang sibuk. Coba lagi sebentar lagi."
   },
   "delivery": {
-    "emailDownloadNotice": "Ebook ini terlalu besar untuk dilampirkan di email. Unduh lewat tautan berikut (berlaku 72 jam):",
+    "emailDownloadNotice": "Ebook ini terlalu besar untuk dilampirkan di email. Unduh lewat link berikut (berlaku 72 jam):",
     "emailDownloadLabel": "Unduh ebook",
     "replyMismatch": "Nomor ini tidak sama dengan nomor pembeli pesanan tersebut, jadi ebook tidak kami kirim ke sini. Ebook dikirim otomatis ke nomor pembeli.",
     "replyGeneric": "Pesan Anda sudah kami terima. Jika Anda pembeli, ebook dikirim otomatis ke nomor WhatsApp dan email yang Anda isi saat membeli.",
@@ -317,8 +316,8 @@
   "login": {
     "pageTitle": "Masuk",
     "title": "Masuk ke Trivia",
-    "intro": "Masukkan nomor WhatsApp yang kamu pakai saat membeli ebook. Kode OTP akan dikirimkan ke nomor WhatsApp terdaftar.",
-    "linkExpired": "Tautan masuk sudah kedaluwarsa atau sudah dipakai. Masuk dengan kode OTP di bawah.",
+    "intro": "Masukkan nomor WhatsApp yang kamu daftarkan saat membeli ebook. Kode OTP akan dikirimkan ke nomor WhatsApp terdaftar.",
+    "linkExpired": "Link masuk sudah kedaluwarsa atau sudah dipakai. Masuk dengan kode OTP di bawah.",
     "phoneLabel": "Nomor WhatsApp",
     "phoneHint": "Contoh: 0812 3456 7890",
     "sendCode": "Kirim kode",
@@ -332,7 +331,7 @@
     "resend": "Kirim ulang kode",
     "resendIn": "Kirim ulang dalam {seconds} detik",
     "changeNumber": "Ganti nomor",
-    "magicLinkHint": "Punya tautan masuk dari WhatsApp atau email? Buka tautan itu untuk masuk tanpa kode.",
+    "magicLinkHint": "Punya link masuk dari WhatsApp atau email? Buka link itu untuk masuk tanpa kode.",
     "errors": {
       "phoneInvalid": "Nomor WhatsApp tidak valid. Pakai nomor Indonesia, contoh 0812 3456 7890.",
       "codeInvalid": "Kode harus 6 digit angka.",
@@ -342,25 +341,25 @@
       "unavailable": "Layanan sedang sibuk. Coba lagi sebentar lagi.",
       "network": "Koneksi terputus. Periksa internetmu lalu coba lagi."
     },
-    "linkHint": "Tidak bisa masuk dengan kode? Minta tautan masuk baru lewat WhatsApp dan email.",
-    "sendLink": "Kirim tautan masuk",
-    "linkSent": "Jika {phone} terdaftar sebagai nomor pembeli, tautan masuk baru sudah kami kirim lewat WhatsApp dan email. Tautan yang dikirim sebelumnya tidak berlaku lagi."
+    "linkHint": "Tidak bisa masuk dengan kode? Minta link masuk baru lewat WhatsApp dan email.",
+    "sendLink": "Kirim link masuk",
+    "linkSent": "Jika {phone} terdaftar sebagai nomor pembeli, link masuk baru sudah kami kirim lewat WhatsApp dan email. Link yang dikirim sebelumnya tidak berlaku lagi."
   },
   "magicLink": {
-    "pageTitle": "Masuk dengan tautan",
-    "title": "Masuk dengan tautan",
-    "body": "Tekan tombol di bawah untuk masuk ke Trivia Arena. Tautan ini hanya bisa dipakai sekali.",
+    "pageTitle": "Masuk dengan link",
+    "title": "Masuk dengan link",
+    "body": "Tekan tombol di bawah untuk masuk ke Trivia Arena. Link ini hanya bisa dipakai sekali.",
     "confirm": "Masuk sekarang",
     "confirming": "Memproses…",
-    "checking": "Memeriksa tautan…",
+    "checking": "Memeriksa link…",
     "toLogin": "Masuk dengan kode WhatsApp",
-    "noScript": "Aktifkan JavaScript untuk masuk dengan tautan ini."
+    "noScript": "Aktifkan JavaScript untuk masuk dengan link ini."
   },
   "magicLinkMessage": {
-    "subject": "Tautan masuk {appName}",
-    "text": "Tautan masuk {appName} kamu: {url}\n\nTautan ini berlaku 72 jam dan hanya bisa dipakai sekali. Tautan yang dikirim sebelumnya tidak berlaku lagi. Kalau kamu tidak memintanya, abaikan pesan ini.",
-    "htmlIntro": "Tautan masuk {appName} kamu:",
+    "subject": "Link masuk {appName}",
+    "text": "Link masuk {appName} kamu: {url}\n\nLink ini berlaku 72 jam dan hanya bisa dipakai sekali. Link yang dikirim sebelumnya tidak berlaku lagi. Kalau kamu tidak memintanya, abaikan pesan ini.",
+    "htmlIntro": "Link masuk {appName} kamu:",
     "htmlLink": "Masuk ke {appName}",
-    "htmlNote": "Tautan ini berlaku 72 jam dan hanya bisa dipakai sekali. Tautan yang dikirim sebelumnya tidak berlaku lagi. Kalau kamu tidak memintanya, abaikan email ini."
+    "htmlNote": "Link ini berlaku 72 jam dan hanya bisa dipakai sekali. Link yang dikirim sebelumnya tidak berlaku lagi. Kalau kamu tidak memintanya, abaikan email ini."
   }
 }

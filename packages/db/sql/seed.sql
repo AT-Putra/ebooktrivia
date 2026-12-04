@@ -74,7 +74,7 @@ UPDATE public.app_settings
 -- the variables each may use: apps/admin/src/lib/settings/templates.ts.
 INSERT INTO public.message_templates (key, channel, locale, subject, body) VALUES
   ('delivery', 'whatsapp', 'id', NULL,
-   E'Halo {nama}, terima kasih sudah membeli *{judul_ebook}*.\n\nEbook terlampir di pesan ini. Masuk ke trivia lewat tautan ini: {link_trivia}\n\nKode pesanan: {order_id}'),
+   E'Halo {nama}, terima kasih sudah membeli *{judul_ebook}*.\n\nEbook terlampir di pesan ini. Masuk ke trivia lewat link ini: {link_trivia}\n\nKode pesanan: {order_id}'),
   ('delivery', 'email', 'id', 'Ebook {judul_ebook} untuk {nama}',
    E'<p>Halo {nama},</p>\n<p>Terima kasih sudah membeli <strong>{judul_ebook}</strong>. Ebook terlampir di email ini.</p>\n<p><a href="{link_trivia}">Masuk ke trivia</a></p>\n<p>Kode pesanan: {order_id}</p>'),
   ('otp', 'whatsapp', 'id', NULL,
