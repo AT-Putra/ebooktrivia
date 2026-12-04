@@ -62,6 +62,10 @@ export interface WorkerConfig {
   readonly conversionTimeoutMs: number;
   /** Graph API version of the Meta Conversions API requests (US-024); verify the current one with the first real credentials. */
   readonly metaGraphVersion: string;
+  /** META_TEST_EVENT_CODE (GL-40): sent as test_event_code so Meta shows the CAPI events under Test Events; unset it before real campaigns. */
+  readonly metaTestEventCode: string | undefined;
+  /** TIKTOK_TEST_EVENT_CODE (GL-40): the same for the TikTok Events API (Events Manager > Test Events). */
+  readonly tiktokTestEventCode: string | undefined;
   /** Jobs processed in parallel per queue. */
   readonly concurrency: number;
   /** BullMQ job lock; a job whose process died is re-queued after it lapses (stall check). */
@@ -124,6 +128,12 @@ export const DEFAULT_META_GRAPH_VERSION = "v24.0";
 function metaGraphVersion(env: Env): string {
   const value = optional(env, "META_GRAPH_API_VERSION") ?? DEFAULT_META_GRAPH_VERSION;
   if (!/^v\d{1,3}\.\d$/.test(value)) throw new ConfigError("META_GRAPH_API_VERSION must look like v24.0");
+  return value;
+}
+
+function testEventCode(env: Env, name: "META_TEST_EVENT_CODE" | "TIKTOK_TEST_EVENT_CODE"): string | undefined {
+  const value = optional(env, name);
+  if (value !== undefined && !/^[A-Za-z0-9]{4,32}$/.test(value)) throw new ConfigError(`${name} must be the code from the vendor's Test Events tab, e.g. TEST12345`);
   return value;
 }
 
@@ -195,6 +205,8 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
     conversionLeaseMs,
     conversionTimeoutMs,
     metaGraphVersion: metaGraphVersion(env),
+    metaTestEventCode: testEventCode(env, "META_TEST_EVENT_CODE"),
+    tiktokTestEventCode: testEventCode(env, "TIKTOK_TEST_EVENT_CODE"),
     concurrency: int(env, "WORKER_CONCURRENCY", 4, 1, 64),
     lockDurationMs: int(env, "WORKER_LOCK_DURATION_MS", 30_000, 1000, 600_000),
     stalledIntervalMs: int(env, "WORKER_STALLED_INTERVAL_MS", 30_000, 1000, 600_000),

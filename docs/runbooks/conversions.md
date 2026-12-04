@@ -64,7 +64,9 @@ with every secret value replaced by `***`, the latency and the attempt number. A
 ## Unverified until real credentials (US-005)
 
 The vendor payload builders (`packages/adapters/src/conversions.ts`) follow the vendors' documentation but no real account has accepted one yet.
-Before the first campaign, in Meta's and TikTok's test-event tools check: the event names above, the `event_id` dedupe against the browser event,
+Before the first campaign, in Meta's and TikTok's test-event tools check (set `META_TEST_EVENT_CODE` / `TIKTOK_TEST_EVENT_CODE` in worker.env
+to the code on each vendor's Events Manager > Test Events and restart the worker; the worker warns at start while one is set, and every event
+of that vendor then lands in Test Events only, so remove them and restart before real campaigns): the event names above, the `event_id` dedupe against the browser event,
 the hashed fields, the Graph API version (`META_GRAPH_API_VERSION`, default `v24.0`), and that **`client_user_agent` is not required**: Meta lists it
 as required for `action_source: website`. If it is, the checkout must store a truncated raw user agent on the order (a privacy decision for the
 Owner) or the events must use another `action_source`.

@@ -46,6 +46,8 @@ describe("loadWorkerConfig", () => {
     });
     expect(config.uptimeKuma).toBeUndefined();
     expect(config.failpoint).toBeUndefined();
+    expect(config.metaTestEventCode).toBeUndefined();
+    expect(config.tiktokTestEventCode).toBeUndefined();
   });
 
   it("reads TLS, the db index and every override", () => {
@@ -63,6 +65,8 @@ describe("loadWorkerConfig", () => {
       WORKER_CONVERSION_LEASE_MS: "3000",
       WORKER_CONVERSION_TIMEOUT_MS: "1000",
       META_GRAPH_API_VERSION: "v25.0",
+      META_TEST_EVENT_CODE: "TEST12345",
+      TIKTOK_TEST_EVENT_CODE: "TEST67890",
       WORKER_CONCURRENCY: "8",
       WORKER_LOCK_DURATION_MS: "2000",
       WORKER_STALLED_INTERVAL_MS: "1000",
@@ -83,6 +87,8 @@ describe("loadWorkerConfig", () => {
       conversionLeaseMs: 3000,
       conversionTimeoutMs: 1000,
       metaGraphVersion: "v25.0",
+      metaTestEventCode: "TEST12345",
+      tiktokTestEventCode: "TEST67890",
       concurrency: 8,
       lockDurationMs: 2000,
       stalledIntervalMs: 1000,
@@ -112,6 +118,8 @@ describe("loadWorkerConfig", () => {
     expect(configError({ ...BASE, WORKER_DEV_ALLOW_HTTP: "yes" })).toMatch(/WORKER_DEV_ALLOW_HTTP must be true, false, 1 or 0/);
     expect(configError({ ...BASE, WORKER_FAILPOINT: "nope" })).toMatch(/WORKER_FAILPOINT must be one of/);
     expect(configError({ ...BASE, META_GRAPH_API_VERSION: "24" })).toMatch(/META_GRAPH_API_VERSION must look like v24\.0/);
+    expect(configError({ ...BASE, META_TEST_EVENT_CODE: "TEST 123" })).toMatch(/META_TEST_EVENT_CODE must be the code/);
+    expect(configError({ ...BASE, TIKTOK_TEST_EVENT_CODE: "TEST-1" })).toMatch(/TIKTOK_TEST_EVENT_CODE must be the code/);
     expect(configError({ ...BASE, WORKER_CONVERSION_LEASE_MS: "3000", WORKER_CONVERSION_TIMEOUT_MS: "1001" })).toMatch(
       /WORKER_CONVERSION_TIMEOUT_MS must be at least 2000 ms shorter than WORKER_CONVERSION_LEASE_MS/,
     );

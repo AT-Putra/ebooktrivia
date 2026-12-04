@@ -270,6 +270,7 @@ describe("Meta CAPI and TikTok Events API (criterion 2)", () => {
       expect(meta?.url).toBe(`/v24.0/${META_PIXEL}/events`);
       const metaBody = JSON.parse(meta?.body ?? "{}") as { data: Record<string, unknown>[]; access_token: string };
       expect(metaBody.access_token).toBe(META_TOKEN);
+      expect(metaBody).not.toHaveProperty("test_event_code");
       expect(metaBody.data[0]).toMatchObject({
         event_name: "Purchase",
         // THE shared event id: the order page's browser Purchase uses orders.event_id too (US-022), so Meta dedupes the pair.
@@ -289,6 +290,7 @@ describe("Meta CAPI and TikTok Events API (criterion 2)", () => {
       expect(tiktok?.headers["access-token"]).toBe(TIKTOK_TOKEN);
       const tiktokBody = JSON.parse(tiktok?.body ?? "{}") as { event_source: string; event_source_id: string; data: Record<string, unknown>[] };
       expect(tiktokBody).toMatchObject({ event_source: "web", event_source_id: TIKTOK_PIXEL });
+      expect(tiktokBody).not.toHaveProperty("test_event_code");
       expect(tiktokBody.data[0]).toMatchObject({
         event: "CompletePayment",
         event_id: row.event_id,
@@ -311,6 +313,33 @@ describe("Meta CAPI and TikTok Events API (criterion 2)", () => {
       expect(events.some((e) => e.sink === "google")).toBe(false);
     } finally {
       await f.close();
+    }
+  });
+
+  it("GL-40: each vendor gets its own test_event_code, and none is sent without one", async () => {
+    const stubbed = stubbedFetch(stub);
+    const fire = (codes: { metaTestEventCode?: string; tiktokTestEventCode?: string }) =>
+      firing(stub, { fire: createConversionFire({ sql: workerSql, opener, fetch: stubbed.fetch, metaApiVersion: "v24.0", ...codes, log: silentLog }) });
+    const bodies = async (f: ReturnType<typeof firing>) => {
+      const order = await createAttributedOrder(shop);
+      await payOrder(order);
+      const from = stub.requests.length;
+      await fireDue(f, order.id);
+      return { meta: JSON.parse(capi(since(from), "meta")[0]?.body ?? "{}") as object, tiktok: JSON.parse(capi(since(from), "tiktok")[0]?.body ?? "{}") as object };
+    };
+    const both = fire({ metaTestEventCode: "TEST12345", tiktokTestEventCode: "TEST67890" });
+    const metaOnly = fire({ metaTestEventCode: "TEST12345" });
+    try {
+      const sentBoth = await bodies(both);
+      expect(sentBoth.meta).toMatchObject({ test_event_code: "TEST12345" });
+      expect(sentBoth.tiktok).toMatchObject({ test_event_code: "TEST67890" });
+      const sentMetaOnly = await bodies(metaOnly);
+      expect(sentMetaOnly.meta).toMatchObject({ test_event_code: "TEST12345" });
+      expect(sentMetaOnly.tiktok).not.toHaveProperty("test_event_code");
+    } finally {
+      await both.close();
+      await metaOnly.close();
+      await stubbed.close();
     }
   });
 

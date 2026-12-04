@@ -66,6 +66,10 @@ export interface ConversionFireDeps {
   readonly fetch: HttpFetch;
   /** Graph API version of Meta CAPI requests, e.g. "v24.0". */
   readonly metaApiVersion: string;
+  /** META_TEST_EVENT_CODE: every Meta request carries it as test_event_code (Test Events tab only, not counted for ads). */
+  readonly metaTestEventCode?: string | undefined;
+  /** TIKTOK_TEST_EVENT_CODE: the same for every TikTok request. */
+  readonly tiktokTestEventCode?: string | undefined;
   readonly log: Logger;
   /** Default the system clock (the event time of an MT without a paid_at). */
   readonly now?: () => Date;
@@ -197,8 +201,19 @@ export function createConversionFire(deps: ConversionFireDeps): FireConversion {
     };
     const request =
       platform === "meta"
-        ? buildMetaCapiRequest({ apiVersion: deps.metaApiVersion, pixelId, accessToken, event: conversion })
-        : buildTikTokEventRequest({ pixelCode: pixelId, accessToken, event: conversion });
+        ? buildMetaCapiRequest({
+            apiVersion: deps.metaApiVersion,
+            pixelId,
+            accessToken,
+            event: conversion,
+            ...(deps.metaTestEventCode === undefined ? {} : { testEventCode: deps.metaTestEventCode }),
+          })
+        : buildTikTokEventRequest({
+            pixelCode: pixelId,
+            accessToken,
+            event: conversion,
+            ...(deps.tiktokTestEventCode === undefined ? {} : { testEventCode: deps.tiktokTestEventCode }),
+          });
     if (request === null) throw new Refused(`${platform} has no event for a ${kind}`);
     // The token travels in this request: it goes to the platform's own host and nowhere else, whatever a builder did.
     if (new URL(request.url).host !== CAPI_HOSTS[platform]) throw new Refused(`the ${platform} request is not for ${CAPI_HOSTS[platform]}`);
@@ -273,13 +288,22 @@ export interface ConversionPort {
  * conversions sweeper enqueues nothing). Requests go through a strict safe-fetch, bounded by the conversion
  * timeout (WORKER_CONVERSION_TIMEOUT_MS); the dev flags only reach it outside production (worker-config.ts).
  */
-export function conversionsFromEnv(env: Env, config: Pick<WorkerConfig, "dev" | "conversionTimeoutMs" | "metaGraphVersion">): ConversionPort | undefined {
+export function conversionsFromEnv(env: Env, config: Pick<WorkerConfig, "dev" | "conversionTimeoutMs" | "metaGraphVersion" | "metaTestEventCode" | "tiktokTestEventCode">): ConversionPort | undefined {
   if (optional(env, "SECRETS_CONVERSIONS_PRIVATE_KEY") === undefined) return undefined;
   const opener = openerFromEnv(env);
   if (!opener.scopes.includes("conversions")) return undefined;
   const safeFetch = createSafeFetch({ allowHttp: config.dev.allowHttp, devAllowLoopback: config.dev.allowLoopback, timeoutMs: config.conversionTimeoutMs });
   return {
-    fire: (sql, log) => createConversionFire({ sql, opener, fetch: safeFetch, metaApiVersion: config.metaGraphVersion, log }),
+    fire: (sql, log) =>
+      createConversionFire({
+        sql,
+        opener,
+        fetch: safeFetch,
+        metaApiVersion: config.metaGraphVersion,
+        metaTestEventCode: config.metaTestEventCode,
+        tiktokTestEventCode: config.tiktokTestEventCode,
+        log,
+      }),
     sinkDedupesByTxid: capiDedupesByEventId,
     close: () => safeFetch.close(),
   };

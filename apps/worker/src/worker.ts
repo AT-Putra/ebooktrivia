@@ -401,6 +401,8 @@ export async function runWorker(env: Env, ports: WorkerPorts = {}): Promise<void
   const payments = ports.payments ?? paymentsFromEnv(env, config);
   // The conversions private key opens the adnet secrets and the CAPI access tokens.
   const conversions = ports.conversions ?? conversionsFromEnv(env, config);
+  if (config.metaTestEventCode !== undefined) log.warn("META_TEST_EVENT_CODE is set: Meta CAPI events go to Test Events only and do not count for ads");
+  if (config.tiktokTestEventCode !== undefined) log.warn("TIKTOK_TEST_EVENT_CODE is set: TikTok Events API events go to Test Events only and do not count for ads");
   const otp = ports.otp ?? otpFromEnv(env, config.dev);
   if (otp === undefined) log.warn("SECRETS_MESSAGING_PRIVATE_KEY is not set: OTP login codes are not sent");
   const alertRelay = ports.alertRelay ?? alertRelayFromEnv(env, config.dev);
