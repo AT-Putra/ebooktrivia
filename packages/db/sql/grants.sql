@@ -59,6 +59,9 @@ GRANT SELECT (id, whatsapp, email, hours) ON public.cs_contact TO public_rw;
 -- The deep GET /healthz (US-015, @ebooktrivia/db/health) reads the age of the worker's heartbeat: the component name
 -- and the time, never the `info` column.
 GRANT SELECT (component, beat_at) ON public.heartbeats TO public_rw;
+-- Which payment gateway takes no orders now: the checkout uses the other one, the console shows it, the worker writes it.
+GRANT SELECT ON public.gateway_health TO public_rw;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.gateway_health TO worker_rw;
 -- uploads: only the columns the play origin's image route reads (apps/public lib/play/images.ts: the upload a set, a prize
 -- tier or a program (programs.banner_upload_id) points at, of kind image and type image/webp, and where it is stored); never
 -- the original file name, the size, the digest or the admin who uploaded it.
@@ -279,6 +282,7 @@ GRANT UPDATE (next_send_at, fail_streak, cooldown_until, reachout_until, warning
 GRANT SELECT, INSERT ON public.wa_contacts TO worker_rw;
 GRANT UPDATE (number_exists, chat_id, lid, checked_at, lid_checked_at) ON public.wa_contacts TO worker_rw;
 REVOKE INSERT, UPDATE, DELETE ON public.wa_contacts FROM admin_rw;
+REVOKE INSERT, UPDATE, DELETE ON public.gateway_health FROM admin_rw;
 -- The webhook route records the limits a verified session.status event carries (record_waha_session_state, functions.sql).
 GRANT EXECUTE ON FUNCTION public.record_waha_session_state(text, jsonb, jsonb) TO public_rw;
 -- ... and keeps a code-less message that answers a WhatsApp opener (waha_reply_expected, functions.sql).

@@ -13,7 +13,7 @@ import { assertDevelopmentTarget, createDevSync, type DevSyncConfig, loadDevSync
 import { createLogger } from "../src/log.ts";
 import { createCatalog, first, sql as production, suffix } from "./support/db.ts";
 import { resolveContact } from "../src/delivery/contacts.ts";
-import { createDeliveryShop, createSession, paidOrder, storeInbound } from "./support/delivery.ts";
+import { createDeliveryShop, createSession, paidOrder, retireDeliveries, retireSessions, storeInbound } from "./support/delivery.ts";
 
 const DOMAIN = "trivia.dev.example.test";
 const name = `ebt_dev_${randomBytes(6).toString("hex")}`;
@@ -33,6 +33,9 @@ beforeAll(async () => {
   config = { logLevel: "silent", sourceUrl: "", targetUrl: "", key: randomBytes(32), domain: DOMAIN, lpSource: join(dir, "lp"), lpTarget: join(dir, "lp-dev"), importIntervalMs: 60_000, resetIntervalMs: 3000 };
 });
 afterAll(async () => {
+  // This suite's database plays production here, and the other test files use it too.
+  await retireDeliveries();
+  await retireSessions();
   await dev.end({ timeout: 5 });
   await production.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   await rm(dir, { recursive: true, force: true });

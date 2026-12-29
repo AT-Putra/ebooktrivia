@@ -71,18 +71,22 @@ export type CheckoutDecision =
   /** Another request is creating this order's Snap transaction right now. */
   | { readonly kind: "in_flight" };
 
-export function decideCheckout(order: OpenOrder | undefined, now: Date): CheckoutDecision {
+/**
+ * `continuing`: the same click goes on with this order after its gateway failed. Then it is never exchanged for a new one: neither the
+ * attempt limit nor the time windows, which exist for a buyer who comes back, may turn one click into two orders.
+ */
+export function decideCheckout(order: OpenOrder | undefined, now: Date, continuing = false): CheckoutDecision {
   const t = now.getTime();
-  if (order === undefined || t - order.createdAt.getTime() >= DEDUPE_WINDOW_MS) return { kind: "new" };
-  if (order.expiresAt.getTime() - t < MIN_PAYMENT_WINDOW_MS) return { kind: "new" };
+  if (order === undefined || (!continuing && t - order.createdAt.getTime() >= DEDUPE_WINDOW_MS)) return { kind: "new" };
+  if (!continuing && order.expiresAt.getTime() - t < MIN_PAYMENT_WINDOW_MS) return { kind: "new" };
   if (order.status === "pending" && order.redirectUrl !== null) {
     const payable = order.snapExpiresAt !== null && order.snapExpiresAt.getTime() - t >= MIN_PAYMENT_WINDOW_MS;
-    return payable ? { kind: "deduped" } : { kind: "new" };
+    return payable || continuing ? { kind: "deduped" } : { kind: "new" };
   }
   if (order.status === "pending" && order.lastAttemptAt !== null && t - order.lastAttemptAt.getTime() < SNAP_URL_STALE_MS) {
     return { kind: "in_flight" };
   }
-  if (order.attemptCount >= MAX_SNAP_ATTEMPTS) return { kind: "new" };
+  if (!continuing && order.attemptCount >= MAX_SNAP_ATTEMPTS) return { kind: "new" };
   return { kind: "retry", n: order.attemptCount + 1 };
 }
 

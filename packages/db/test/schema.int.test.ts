@@ -65,6 +65,7 @@ const PLAN_TABLES = {
     "app_settings",
     "uploads",
     "alerts",
+    "gateway_health",
     "heartbeats",
     // where the worker's alert relay sends the Owner's alerts (US-015)
     "alert_recipients",

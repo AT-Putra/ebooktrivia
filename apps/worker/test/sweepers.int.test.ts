@@ -455,7 +455,7 @@ describe("payment_methods (Owner D11): the checkout takes no orders while no met
 
       await sql`UPDATE app_settings SET value = '[]'::jsonb WHERE key = ${KEY}`;
       expect(await alertNoPaymentMethods(workerSql)).toBe(true);
-      expect(await alertRows()).toEqual([{ severity: "critical", source: "worker", message: expect.stringContaining("no payment method is enabled") as unknown }]);
+      expect(await alertRows()).toEqual([{ severity: "critical", source: "worker", message: expect.stringContaining("no Midtrans payment method is enabled") as unknown }]);
       // Deduped while unresolved.
       expect(await alertNoPaymentMethods(workerSql)).toBe(false);
       expect(await alertRows()).toHaveLength(1);

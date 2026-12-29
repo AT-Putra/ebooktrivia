@@ -573,6 +573,29 @@ export const csContact = pgTable(
   ],
 );
 
+/** Whether new orders can be paid at a gateway (worker gateway-health.ts, every minute). No row: not set up, or not checked yet. */
+export const gatewayHealth = pgTable(
+  "gateway_health",
+  {
+    gateway: text("gateway").primaryKey(),
+    /** sandbox or production: what is known of one says nothing about the other. */
+    environment: text("environment").notNull(),
+    status: text("status").notNull(),
+    /** The gateway's address answered at the last check; a gateway can be down although it does (creating payments fails). */
+    reachable: boolean("reachable").notNull().default(true),
+    /** core GatewayHealth.streak. */
+    streak: integer("streak").notNull().default(0),
+    checkedAt: tstz("checked_at").notNull().defaultNow(),
+    changedAt: tstz("changed_at").notNull().defaultNow(),
+  },
+  (t) => [
+    inCheck("gateway_health_gateway_check", t.gateway, ["midtrans", "duitku"]),
+    inCheck("gateway_health_environment_check", t.environment, ["sandbox", "production"]),
+    inCheck("gateway_health_status_check", t.status, ["up", "down"]),
+    check("gateway_health_streak_check", sql`${t.streak} >= 0`),
+  ],
+);
+
 export const heartbeats = pgTable("heartbeats", {
   component: text("component").primaryKey(),
   beatAt: tstz("beat_at").notNull().defaultNow(),

@@ -41,12 +41,14 @@ import {
   publishedLegal,
   visitBelongs,
 } from "./data.ts";
-import { definitelyNotCreated, type Gateway, openGateway } from "./gateways.ts";
+import { definitelyNotCreated, type Gateway, gatewaysFor } from "./gateways.ts";
 import { openOrder, type OrderRef, snapCreated, snapFailed, waitForUrl } from "./orders.ts";
 import { parseCheckoutRequest, sanitizeAttribution } from "./request.ts";
 
 /** Bound of the Snap create call (the safe-fetch timeout the runtime builds `midtransFetch` with). */
 export const SNAP_TIMEOUT_MS = 10_000;
+/** After this long a click starts no further payment at another gateway: the landing page gives up at 30 s (packages/sdk api.ts). */
+export const LAST_START_MS = 18_000;
 
 export interface CheckoutDeps {
   readonly sql: Sql;
@@ -63,6 +65,8 @@ export interface CheckoutDeps {
   readonly log: Logger;
   /** How long a duplicate submit waits for the in-flight Snap URL of the same order. */
   readonly inFlightWaitMs?: number;
+  /** LAST_START_MS (tests). */
+  readonly lastStartMs?: number;
   readonly pollIntervalMs?: number;
 }
 
@@ -150,7 +154,9 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
       return errorResponse("validation", origin, { fields: { consent: "outdated" } });
     }
     // Before the Cap check: a deployment that cannot take orders never spends a buyer's token.
-    const gateway = await openGateway(deps, settings, lp.gateway);
+    const gateways = await gatewaysFor(deps, settings, lp.gateway);
+    // The console allows a page only a gateway with a key: one without is a mistake to be seen, not a reason to refuse the buyer.
+    if (!gateways.some((g) => g.name === lp.gateway)) log("error", "checkout.gateway_not_set_up", { gateway: lp.gateway });
 
     if (!(await deps.capFor(lp.id).verify(input.capToken))) {
       log("info", "checkout.refused", { reason: "captcha" });
@@ -170,10 +176,16 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
     const userAgent = request.headers.get("user-agent");
     const openInput = { lp, input, legal, attribution, visitId, ip, userAgent, expirySeconds: limits["orders.expiry_seconds"] };
 
-    // Two passes at most: a duplicate submit that waited for an in-flight attempt which then failed
-    // takes over the retry itself.
-    for (let pass = 0; pass < 2; pass++) {
-      const opened = await openOrder(deps.sql, openInput);
+    // One round per gateway, plus one wait per gateway: a duplicate submit that waited for an in-flight attempt which then failed takes over
+    // the retry itself, and a gateway that fails hands the same click to the other one (the buyer sees no error).
+    const started = Date.now();
+    let next = 0;
+    let waits = 0;
+    let continues: string | undefined;
+    for (;;) {
+      if (gateways.length > 1 && Date.now() - started > (deps.lastStartMs ?? LAST_START_MS)) return errorResponse("gateway", origin);
+      const gateway = gateways[next] ?? gateways[0];
+      const opened = await openOrder(deps.sql, { ...openInput, gateway: gateway.name, continues });
       switch (opened.kind) {
         case "closed":
           log("info", "checkout.refused", { reason: "payment_window_too_short" });
@@ -182,21 +194,29 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
           log("info", "checkout.deduped", { orderId: opened.order.id });
           return success(opened.order, opened.redirectUrl, true, origin);
         case "in_flight": {
-          if (pass > 0) return errorResponse("unavailable", origin);
+          if (waits === gateways.length) return errorResponse("unavailable", origin);
+          waits++;
           log("info", "checkout.in_flight_wait", { orderId: opened.order.id, attempt: opened.n });
-          const waited = await waitForUrl(deps.sql, opened.order.id, { timeoutMs: deps.inFlightWaitMs ?? SNAP_TIMEOUT_MS + 2000, intervalMs: deps.pollIntervalMs ?? 200 });
+          const waited = await waitForUrl(deps.sql, opened.order.id, { timeoutMs: deps.inFlightWaitMs ?? SNAP_TIMEOUT_MS * gateways.length + 2000, intervalMs: deps.pollIntervalMs ?? 200 });
           if (waited.kind === "url") {
             log("info", "checkout.deduped", { orderId: opened.order.id, kind: "in_flight" });
             return success(opened.order, waited.redirectUrl, true, origin);
           }
           if (waited.kind === "timeout") return errorResponse("unavailable", origin);
+          // The other request's gateway has just failed: this one starts with the next, if there is one.
+          if (next + 1 < gateways.length) next++;
           continue;
         }
-        case "snap":
-          return await createSnap(deps, { gateway, lp, input: openInput.input, opened, origin, log });
+        case "snap": {
+          const response = await createSnap(deps, { gateway, lp, input: openInput.input, opened, origin, log });
+          if (response !== null) return response;
+          next++;
+          if (next === gateways.length) return errorResponse("gateway", origin);
+          continues = opened.order.id;
+          log("warn", "checkout.fallback", { orderId: opened.order.id, attempt: opened.n, gateway: gateways[next]?.name ?? null });
+        }
       }
     }
-    return errorResponse("unavailable", origin);
   } catch (error) {
     const reason = isValkeyDown(error)
       ? "valkey_unavailable"
@@ -210,6 +230,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
   }
 }
 
+/** The answer for the buyer, or null when the gateway failed (recorded): the caller tries the other one. */
 async function createSnap(
   deps: CheckoutDeps,
   c: {
@@ -220,7 +241,7 @@ async function createSnap(
     readonly origin: string;
     readonly log: Logger;
   },
-): Promise<Response> {
+): Promise<Response | null> {
   const { order, n } = c.opened;
   const started = Date.now();
   let snap: { token: string; redirectUrl: string };
@@ -238,11 +259,16 @@ async function createSnap(
     });
   } catch (error) {
     const code = error instanceof GatewayError ? error.code : "error";
-    await snapFailed(deps.sql, order, n, `${c.gateway.name === "midtrans" ? "snap" : c.gateway.name}:${code}`, definitelyNotCreated(error)).catch((writeError: unknown) => {
-      c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
-    });
+    const recorded = await snapFailed(deps.sql, order, n, `${c.gateway.name === "midtrans" ? "snap" : c.gateway.name}:${code}`, definitelyNotCreated(error)).then(
+      () => true,
+      (writeError: unknown) => {
+        c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
+        return false;
+      },
+    );
     c.log("warn", "checkout.snap_failed", { orderId: order.id, attempt: n, gateway: c.gateway.name, code, ms: Date.now() - started }, error);
-    return errorResponse("gateway", c.origin);
+    // Not recorded, the attempt looks as if it were still running: the other gateway would only wait for it.
+    return recorded ? null : errorResponse("gateway", c.origin);
   }
   if (!(await snapCreated(deps.sql, order, n, { ...snap, expiresAt: c.opened.snapExpiresAt }))) {
     c.log("warn", "checkout.snap_superseded", { orderId: order.id, attempt: n });

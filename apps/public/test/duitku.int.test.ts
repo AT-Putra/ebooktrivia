@@ -1,31 +1,35 @@
 // Duitku next to Midtrans: a landing page whose gateway is Duitku, and Duitku's callback, against PostgreSQL as public_rw and Valkey. The
 // gateway's answers are written from its documentation (docs/spikes/duitku.md).
-import { createHmac } from "node:crypto";
+import { createHmac, createPrivateKey, createPublicKey } from "node:crypto";
 import { duitkuCredentialsSecret, type HttpFetch } from "@ebooktrivia/adapters";
 import type { SdkCheckoutResponse } from "@ebooktrivia/core/sdk-contract";
-import { createSecretOpener, createSecretSealer, generateScopeKeyPair } from "@ebooktrivia/crypto";
+import { createSecretSealer } from "@ebooktrivia/crypto";
 import { SECRET_NAMES } from "@ebooktrivia/db/secrets";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createDuitkuKeyCache } from "../src/lib/checkout/data.ts";
 import { type CheckoutDeps, handleCheckout } from "../src/lib/checkout/handler.ts";
 import { handleDuitkuCallback } from "../src/lib/webhooks/duitku.ts";
 import type { MidtransWebhookDeps } from "../src/lib/webhooks/midtrans.ts";
-import { apiRequest, attemptsOf, captureLog, checkoutBody, checkoutDeps, createShop, DOMAIN, freshIp, moRowsOf, one, ordersOf, PRICE_IDR, publicSql, root, type Shop, uniquePhone, valkey, withSettings } from "./support.ts";
+import { apiRequest, attemptsOf, captureLog, checkoutBody, checkoutDeps, createShop, DOMAIN, freshIp, moRowsOf, one, opener, ordersOf, PRICE_IDR, publicSql, root, type Shop, uniquePhone, valkey, withSettings } from "./support.ts";
 
 const CODE = "DS12345";
 const KEY = "duitku-sandbox-key-0123456789";
-const keys = generateScopeKeyPair();
-const opener = createSecretOpener({ payment: keys.privateKey });
+// Sealed to the suite's own payment key, so one opener serves both gateways' keys.
+const paymentPublicKey = createPublicKey(
+  createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), Buffer.from(inject("paymentPrivateKey"), "base64url")]), format: "der", type: "pkcs8" }),
+)
+  .export({ format: "der", type: "spki" })
+  .subarray(-32);
 
-async function saveCredentials(environment: "sandbox" | "production", plaintext: string): Promise<void> {
-  const s = createSecretSealer({ payment: keys.publicKey }).sealSecret({ scope: "payment", name: SECRET_NAMES.duitkuCredentials(environment), adnetId: null, boundHost: null, plaintext });
+async function savePayment(name: string, plaintext: string): Promise<void> {
+  const s = createSecretSealer({ payment: paymentPublicKey }).sealSecret({ scope: "payment", name, adnetId: null, boundHost: null, plaintext });
   await root`
     INSERT INTO public.settings_secrets (id, scope, name, adnet_id, bound_host, ciphertext, nonce, sealed_dek, key_id, last4)
     VALUES (${s.id}, ${s.scope}, ${s.name}, ${s.adnetId}, ${s.boundHost}, ${s.ciphertext}, ${s.nonce}, ${s.sealedDek}, ${s.keyId}, ${s.last4})`;
 }
 // The database is shared with the other test files, which expect one payment secret.
 afterAll(() => root`DELETE FROM public.settings_secrets WHERE name = ${SECRET_NAMES.duitkuCredentials("sandbox")}`);
-beforeAll(() => saveCredentials("sandbox", duitkuCredentialsSecret({ merchantCode: CODE, apiKey: KEY })));
+beforeAll(() => savePayment(SECRET_NAMES.duitkuCredentials("sandbox"), duitkuCredentialsSecret({ merchantCode: CODE, apiKey: KEY })));
 
 interface Call {
   readonly url: string;
@@ -94,15 +98,19 @@ describe("a landing page on Duitku", () => {
   it("keeps a refused and an unknown outcome apart, and the buyer's next try is a new attempt", async () => {
     const shop = await duitkuShop();
     const phone = uniquePhone();
-    const deps = checkoutDeps({ opener, midtransFetch: duitku([400, 500]).fetch });
+    const gateway = duitku([400, 500]);
+    // Midtrans, which would take over, fails too.
+    const deps = checkoutDeps({ opener, midtransFetch: (url, init) => (url.includes("midtrans") ? Promise.resolve(Response.json({}, { status: 503 })) : gateway.fetch(url, init)) });
     expect((await buy(deps, shop, phone)).status).toBe(502);
     expect((await buy(deps, shop, phone)).status).toBe(502);
     expect((await buy(deps, shop, phone)).status).toBe(200);
     const order = await one(ordersOf(shop));
     expect((await attemptsOf(order.id)).map((a) => [a.n, a.status, a.error])).toEqual([
       [1, "failed", "duitku:rejected"],
-      [2, "requested", "duitku:unavailable"],
-      [3, "created", null],
+      [2, "requested", "snap:unavailable"],
+      [3, "requested", "duitku:unavailable"],
+      [4, "requested", "snap:unavailable"],
+      [5, "created", null],
     ]);
   });
 
@@ -116,6 +124,120 @@ describe("a landing page on Duitku", () => {
       expect((await buy(checkoutDeps({ opener, midtransFetch: gateway.fetch, mode: "development" }), shop)).status).toBe(200);
       expect(gateway.calls[0]?.url).toContain("api-sandbox.duitku.com");
     });
+  });
+});
+
+describe("one gateway in trouble (the other takes the same click)", () => {
+  afterAll(() => root`DELETE FROM gateway_health`);
+  /** Both gateways; `failing` answer 503, after a moment, as a gateway in trouble does. */
+  const both = (...failing: ("midtrans" | "duitku")[]) => {
+    const asked: string[] = [];
+    const fetch: HttpFetch = (url, init) => {
+      const name = url.includes("midtrans") ? "midtrans" : "duitku";
+      asked.push(name);
+      if (failing.includes(name)) return new Promise((resolve) => setTimeout(resolve, 300, Response.json({}, { status: 503 })));
+      if (name === "duitku") return duitku().fetch(url, init);
+      return Promise.resolve(Response.json({ token: "t", redirect_url: "https://app.sandbox.midtrans.com/snap/v4/redirection/3f0c0d3e-0000-4000-8000-000000000000" }, { status: 201 }));
+    };
+    return { asked, deps: checkoutDeps({ opener, midtransFetch: fetch }) };
+  };
+  const urlOf = async (response: Response): Promise<string> => ((await response.json()) as SdkCheckoutResponse).snap_redirect_url;
+  const mark = (gateway: string, age: string, reachable = false) => root`
+    INSERT INTO gateway_health (gateway, environment, status, reachable, checked_at) VALUES (${gateway}, 'sandbox', 'down', ${reachable}, now() - ${age}::interval)
+    ON CONFLICT (gateway) DO UPDATE SET reachable = excluded.reachable, checked_at = excluded.checked_at`;
+
+  it("sends the buyer to the other gateway without an error, on one order with both attempts, and one conversion", async () => {
+    const shop = await createShop();
+    const { asked, deps } = both("midtrans");
+    const response = await buy(deps, shop);
+    expect(response.status).toBe(200);
+    expect(await urlOf(response)).toContain("app-sandbox.duitku.com");
+    expect(asked).toEqual(["midtrans", "duitku"]);
+    const order = await one(ordersOf(shop));
+    expect(await root`SELECT n, gateway, status, error FROM midtrans_attempts WHERE order_id = ${order.id} ORDER BY n`).toEqual([
+      { n: 1, gateway: "midtrans", status: "requested", error: "snap:unavailable" },
+      { n: 2, gateway: "duitku", status: "created", error: null },
+    ]);
+    expect(await moRowsOf(order.id)).toHaveLength(1);
+  });
+
+  it("works from a Duitku page to Midtrans too, and says so only when both fail", async () => {
+    const shop = await duitkuShop();
+    const one_ = both("duitku");
+    expect(await urlOf(await buy(one_.deps, shop))).toContain("app.sandbox.midtrans.com");
+    expect(one_.asked).toEqual(["duitku", "midtrans"]);
+    const none = both("duitku", "midtrans");
+    expect((await buy(none.deps, shop)).status).toBe(502);
+    expect(none.asked).toEqual(["duitku", "midtrans"]);
+  });
+
+  it("goes to the other gateway first while the page's own is known to be down; an old finding is ignored", async () => {
+    const shop = await createShop();
+    await mark("midtrans", "1 minute");
+    const down = both();
+    expect(await urlOf(await buy(down.deps, shop))).toContain("duitku.com");
+    expect(down.asked).toEqual(["duitku"]);
+    await mark("midtrans", "11 minutes");
+    const old = both();
+    expect(await urlOf(await buy(old.deps, shop))).toContain("midtrans.com");
+    expect(old.asked).toEqual(["midtrans"]);
+  });
+
+  it("sends a gateway that answers again one order in ten minutes, to find out whether creating works", async () => {
+    const shop = await createShop();
+    await root`UPDATE midtrans_attempts SET created_at = created_at - interval '1 hour' WHERE gateway = 'midtrans'`;
+    await mark("midtrans", "1 minute", true);
+    const trial = both("midtrans");
+    expect(await urlOf(await buy(trial.deps, shop))).toContain("duitku.com");
+    expect(trial.asked).toEqual(["midtrans", "duitku"]);
+    const next = both("midtrans");
+    expect(await urlOf(await buy(next.deps, shop))).toContain("duitku.com");
+    expect(next.asked).toEqual(["duitku"]);
+  });
+
+  it("never makes a second order of one click, also at the attempt limit", async () => {
+    const shop = await createShop();
+    await root`DELETE FROM gateway_health`;
+    const phone = uniquePhone();
+    const broken = both("midtrans", "duitku");
+    for (let i = 0; i < 2; i++) expect((await buy(broken.deps, shop, phone)).status).toBe(502);
+    const order = await one(ordersOf(shop));
+    expect(order.snap_attempt_count).toBe(4);
+    // Attempt 5 fails; the same click goes on with attempt 6 of the same order.
+    expect((await buy(both("midtrans").deps, shop, phone)).status).toBe(200);
+    expect((await ordersOf(shop)).map((o) => [o.id, o.snap_attempt_count])).toEqual([[order.id, 6]]);
+    expect(await moRowsOf(order.id)).toHaveLength(1);
+  });
+
+  it("starts no payment at the other gateway when too little of the landing page's time is left", async () => {
+    const shop = await createShop();
+    const { asked, deps } = both("midtrans");
+    expect((await buy({ ...deps, lastStartMs: 100 }, shop)).status).toBe(502);
+    expect(asked).toEqual(["midtrans"]);
+  });
+
+  it("goes on without the health table: it is advice", async () => {
+    const shop = await createShop();
+    await root`REVOKE SELECT ON gateway_health FROM public_rw`;
+    try {
+      const { asked, deps } = both();
+      expect((await buy(deps, shop)).status).toBe(200);
+      expect(asked).toEqual(["midtrans"]);
+      expect(deps.logs.lines.some((l) => l.includes("checkout.gateway_health_unreadable"))).toBe(true);
+    } finally {
+      await root`GRANT SELECT ON gateway_health TO public_rw`;
+    }
+  });
+
+  it("gives two simultaneous clicks of one buyer the same payment page, and does not ask the failed gateway again", async () => {
+    const shop = await createShop();
+    await root`DELETE FROM gateway_health`;
+    const phone = uniquePhone();
+    const { asked, deps } = both("midtrans");
+    const urls = await Promise.all((await Promise.all([buy(deps, shop, phone), buy(deps, shop, phone)])).map(urlOf));
+    expect(new Set(urls).size).toBe(1);
+    expect(asked).toEqual(["midtrans", "duitku"]);
+    expect(await ordersOf(shop)).toHaveLength(1);
   });
 });
 
