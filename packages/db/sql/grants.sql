@@ -60,7 +60,7 @@ GRANT SELECT (id, whatsapp, email, hours) ON public.cs_contact TO public_rw;
 -- and the time, never the `info` column.
 GRANT SELECT (component, beat_at) ON public.heartbeats TO public_rw;
 -- Which payment gateway takes no orders now: the checkout uses the other one, the console shows it, the worker writes it.
-GRANT SELECT ON public.gateway_health TO public_rw, admin_rw;
+GRANT SELECT ON public.gateway_health TO public_rw;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.gateway_health TO worker_rw;
 -- uploads: only the columns the play origin's image route reads (apps/public lib/play/images.ts: the upload a set, a prize
 -- tier or a program (programs.banner_upload_id) points at, of kind image and type image/webp, and where it is stored); never
@@ -186,7 +186,7 @@ GRANT UPDATE (status, updated_at) ON public.programs TO worker_rw;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.outbox TO worker_rw;
 GRANT SELECT, INSERT, UPDATE ON
   public.deliveries, public.conversion_events, public.payments, public.players, public.player_programs,
-  public.attempt_questions, public.player_program_stats, public.alerts, public.heartbeats
+  public.attempt_questions, public.player_program_stats, public.alerts, public.heartbeats, public.gateway_health
   TO worker_rw;
 -- Winners: written as awaiting_confirmation, may be flagged (chargeback); confirming is the
 -- Owner's (no status/confirmed_at on INSERT, no confirmed_at on UPDATE; winners_status_guard).

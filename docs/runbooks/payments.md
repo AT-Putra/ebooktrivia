@@ -84,6 +84,9 @@ whose own clock is wrong cannot make an older answer overwrite a newer one. The 
   switched on the Midtrans page for both.
 - Everything on this page holds for both gateways: PAID only after our own status check, the nightly reconciliation, the Review queue (its table names the gateway of
   each attempt). Trouble at one gateway does not keep the other one's orders from being checked; the run is then repeated.
+- **When a gateway is in trouble** (both keys saved): a payment page that cannot be created is made at the other gateway in the same click. Besides, the worker checks both
+  every minute; after 3 failed checks in a row a gateway is "down" and new orders go to the other one first, after 5 good ones it is back. The Midtrans and Duitku pages
+  show the state. Not seen: one bank or wallet failing inside a gateway. A buyer who holds two payment pages can pay twice: `payment_double_settlement` tells you.
 - The payment methods buyers see are chosen in Duitku's dashboard. The fee in the profit report is the one Duitku reports.
 - **A refund made in Duitku's dashboard does not reach us** ([spikes/duitku.md](../spikes/duitku.md)): the order stays PAID here, with the buyer's place in the contest.
 
@@ -98,6 +101,8 @@ whose own clock is wrong cannot make an older answer overwrite a newer one. The 
 | `payment_anomaly` | warning | a status that does not fit the order's state; nothing changed |
 | `payment_chargeback` | critical | a chargeback, whatever it does to the order |
 | `checkout_no_payment_methods` | critical | D11: no payment method is enabled; the checkout answers 503 |
+| `payment_gateway_down` | critical | a gateway takes no payments; the text says whether the other one takes over |
+| `payment_gateway_up` | warning | it takes payments again |
 | `payment_requery_failed`, `payment_requery_misconfigured` | critical | the worker cannot re-query Midtrans |
 | `order_review_stuck` | warning | US-033: an order has been in review for more than 24 hours (once per stay); decide it in the review queue |
 | `order_decision_superseded` | critical | US-033: a new Midtrans event changed an order you had decided on (a refund after "mark paid", a late settlement after "not paid") |
