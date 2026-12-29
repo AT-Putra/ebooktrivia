@@ -11,7 +11,11 @@ import { alertsFor, createOrder, createShop, effectsOf, notification, type Order
 
 const shop = await createShop();
 const workerSql = workerPool(4);
-afterAll(() => retireEffects(shop));
+afterAll(async () => {
+  await retireEffects(shop);
+  // The database is shared with the other test files, whose reconciliation knows Midtrans only.
+  await sql`UPDATE midtrans_attempts SET gateway = 'midtrans' WHERE gateway = 'duitku'`;
+});
 
 const noMidtrans: MidtransSource = () => Promise.reject(new Error("Midtrans was asked"));
 /** Duitku's status check, answering `status` for whatever order is asked. */
