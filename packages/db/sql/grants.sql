@@ -186,7 +186,7 @@ GRANT UPDATE (status, updated_at) ON public.programs TO worker_rw;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.outbox TO worker_rw;
 GRANT SELECT, INSERT, UPDATE ON
   public.deliveries, public.conversion_events, public.payments, public.players, public.player_programs,
-  public.attempt_questions, public.player_program_stats, public.alerts, public.heartbeats, public.gateway_health
+  public.attempt_questions, public.player_program_stats, public.alerts, public.heartbeats
   TO worker_rw;
 -- Winners: written as awaiting_confirmation, may be flagged (chargeback); confirming is the
 -- Owner's (no status/confirmed_at on INSERT, no confirmed_at on UPDATE; winners_status_guard).
@@ -282,6 +282,7 @@ GRANT UPDATE (next_send_at, fail_streak, cooldown_until, reachout_until, warning
 GRANT SELECT, INSERT ON public.wa_contacts TO worker_rw;
 GRANT UPDATE (number_exists, chat_id, lid, checked_at, lid_checked_at) ON public.wa_contacts TO worker_rw;
 REVOKE INSERT, UPDATE, DELETE ON public.wa_contacts FROM admin_rw;
+REVOKE INSERT, UPDATE, DELETE ON public.gateway_health FROM admin_rw;
 -- The webhook route records the limits a verified session.status event carries (record_waha_session_state, functions.sql).
 GRANT EXECUTE ON FUNCTION public.record_waha_session_state(text, jsonb, jsonb) TO public_rw;
 -- ... and keeps a code-less message that answers a WhatsApp opener (waha_reply_expected, functions.sql).
