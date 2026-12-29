@@ -273,8 +273,8 @@ export async function startWorker(config: WorkerConfig, ports: WorkerPorts, log:
   if (ports.testSend !== undefined) consumers.push(createTemplateTestSendConsumer({ sql, sender: ports.testSend(sql, log) }));
   const { payments } = ports;
   if (payments !== undefined) {
-    consumers.push(createPaymentNotificationConsumer({ sql, midtrans: payments.midtrans, log, waDelayMs: payments.waDelayMs }));
-    consumers.push(createOwnerRequeryConsumer({ sql, midtrans: payments.midtrans, log, waDelayMs: payments.waDelayMs }));
+    consumers.push(createPaymentNotificationConsumer({ sql, midtrans: payments.midtrans, duitku: payments.duitku, log, waDelayMs: payments.waDelayMs }));
+    consumers.push(createOwnerRequeryConsumer({ sql, midtrans: payments.midtrans, duitku: payments.duitku, log, waDelayMs: payments.waDelayMs }));
   }
   if (ports.otp !== undefined) consumers.push(createOtpSendConsumer({ sql, opener: ports.otp.opener, sender: ports.otp.sender(sql, log), log }));
   const { magicLinkResend } = ports;
@@ -355,7 +355,7 @@ export async function startWorker(config: WorkerConfig, ports: WorkerPorts, log:
     // Nightly, once per WIB day across all workers (the run's claim is a row); checked every interval.
     loops.push(
       startLoop({ name: "reconciliation", intervalMs: config.reconcileIntervalMs, log }, async () => {
-        await reconcileIfDue({ sql, midtrans: payments.midtrans, log, waDelayMs: payments.waDelayMs, ...(payments.clock === undefined ? {} : { clock: payments.clock }) });
+        await reconcileIfDue({ sql, midtrans: payments.midtrans, duitku: payments.duitku, log, waDelayMs: payments.waDelayMs, ...(payments.clock === undefined ? {} : { clock: payments.clock }) });
         return false;
       }),
     );

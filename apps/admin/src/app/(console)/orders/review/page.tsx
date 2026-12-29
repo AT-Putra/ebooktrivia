@@ -10,14 +10,14 @@ import { Notice, PageHeading } from "../../../../components/settings/fields.tsx"
 import { formatInt, formatRupiah, formatWibTime } from "../../../../lib/format.ts";
 import { requireAdmin } from "../../../../lib/next/require-admin.ts";
 import { getRuntime } from "../../../../lib/next/runtime.ts";
-import { DECISION_STATUS } from "@ebooktrivia/core";
+import { DECISION_STATUS, gatewayLabel } from "@ebooktrivia/core";
 import { decisionMessage, loadRecentDecisions, loadReviewQueue, type ReviewOrder } from "../../../../lib/review/review.ts";
 import { decideReviewAction, requeryReviewAction } from "./actions.ts";
 
 export const metadata: Metadata = { title: "Review queue | Admin Console" };
 export const dynamic = "force-dynamic";
 
-const SOURCE_LABELS: Readonly<Record<string, string>> = { notification: "a Midtrans notification", reconciliation: "the nightly reconciliation", owner_requery: "your re-query" };
+const SOURCE_LABELS: Readonly<Record<string, string>> = { notification: "a payment notification", reconciliation: "the nightly reconciliation", owner_requery: "your re-query" };
 const ELIGIBILITY: Readonly<Record<ReviewOrder["eligibility"]["state"], string>> = {
   no_player: "Not a player yet (never paid)",
   suspended: "Suspended until you decide (no other paid order)",
@@ -113,12 +113,13 @@ function OrderCard({ order, now }: { order: ReviewOrder; now: Date }) {
             {order.eligibility.firstPaidAt === null ? "" : `; first paid ${formatWibTime(order.eligibility.firstPaidAt)}`}
           </p>
         </section>
-        <section aria-label="Midtrans" className="flex flex-col gap-1">
-          <h2 className="text-sm font-medium">Midtrans attempts</h2>
-          <Table aria-label={`Midtrans attempts of ${order.publicId}`}>
+        <section aria-label="Payment attempts" className="flex flex-col gap-1">
+          <h2 className="text-sm font-medium">Payment attempts</h2>
+          <Table aria-label={`Payment attempts of ${order.publicId}`}>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead>#</TableHead>
+                <TableHead>Gateway</TableHead>
                 <TableHead>Latest re-queried status</TableHead>
                 <TableHead>Checked</TableHead>
               </TableRow>
@@ -127,6 +128,7 @@ function OrderCard({ order, now }: { order: ReviewOrder; now: Date }) {
               {order.attempts.map((a) => (
                 <TableRow key={a.n} data-testid="attempt-row">
                   <TableCell className="tabular">{a.n}</TableCell>
+                  <TableCell>{gatewayLabel(a.gateway)}</TableCell>
                   <TableCell>{gateway(a.gatewayStatus, a.gatewayFraudStatus)}</TableCell>
                   <TableCell className="tabular text-xs">{a.gatewayCheckedAt === null ? "-" : formatWibTime(a.gatewayCheckedAt)}</TableCell>
                 </TableRow>

@@ -193,13 +193,14 @@ BEGIN
            o.status, o.amount_idr,
            (o.mo_outbox_id IS NOT NULL OR o.paid_at IS NOT NULL OR o.status = 'paid') AS is_mo,
            (o.paid_at IS NOT NULL OR o.status = 'paid') AS ever_paid,
-           fee.fee_idr,
+           -- What the gateway said it charged (Duitku does), else the Owner's setting for the method.
+           CASE WHEN o.paid_at IS NOT NULL OR o.status = 'paid' THEN coalesce(pay.fee_idr, fee.fee_idr) END AS fee_idr,
            CASE WHEN (mt.maybe_counted OR mt.status = 'sent') AND coalesce(rv.status <> 'sent', true)
                 THEN coalesce(mt.reported_payout_idr, 0) ELSE 0 END AS payout_idr
       FROM ranges r
       JOIN public.orders o ON o.created_at >= r.s AND o.created_at < r.e
       LEFT JOIN LATERAL (
-        SELECT p.payment_type FROM public.payments p WHERE p.order_id = o.id
+        SELECT p.payment_type, p.fee_idr FROM public.payments p WHERE p.order_id = o.id
          ORDER BY (p.settled_at IS NULL), p.settled_at, p.created_at, p.id LIMIT 1
       ) pay ON true
       LEFT JOIN LATERAL (
@@ -298,7 +299,7 @@ CREATE OR REPLACE TRIGGER report_touch_updated_at
   EXECUTE FUNCTION public.report_touch_updated_at();
 CREATE OR REPLACE TRIGGER report_touch_updated_at
   BEFORE UPDATE ON public.payments
-  FOR EACH ROW WHEN ((OLD.payment_type, OLD.settled_at, OLD.order_id, OLD.created_at) IS DISTINCT FROM (NEW.payment_type, NEW.settled_at, NEW.order_id, NEW.created_at))
+  FOR EACH ROW WHEN ((OLD.payment_type, OLD.fee_idr, OLD.settled_at, OLD.order_id, OLD.created_at) IS DISTINCT FROM (NEW.payment_type, NEW.fee_idr, NEW.settled_at, NEW.order_id, NEW.created_at))
   EXECUTE FUNCTION public.report_touch_updated_at();
 CREATE OR REPLACE TRIGGER report_touch_updated_at
   BEFORE UPDATE ON public.conversion_events

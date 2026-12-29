@@ -151,7 +151,7 @@ describe("nightly reconciliation (criterion 5)", () => {
     await createOrder(shop, { attempts: ["created", "created"] });
     stub.failures.push(...Array.from({ length: 50 }, () => "503" as const));
     const brownout = { ...deps(stub, () => new Date("2030-08-01T20:00:00.000Z")), maxConsecutiveErrors: 3 };
-    await expect(reconcileIfDue(brownout)).rejects.toThrow(/3 failed Midtrans re-queries in a row/);
+    await expect(reconcileIfDue(brownout)).rejects.toThrow(/stopped asking Midtrans after 3 failed re-queries in a row/);
     expect(stub.statusCalls).toHaveLength(3);
     expect(await sql`SELECT severity, payload FROM alerts WHERE dedupe_key = 'reconciliation_aborted:2030-08-02'`).toEqual([{ severity: "critical", payload: { run_date: "2030-08-02", consecutive_errors: 3 } }]);
     expect(first(await sql<{ finished: boolean; errors: number }[]>`SELECT finished_at IS NOT NULL AS finished, errors FROM payment_reconciliation_runs WHERE run_date = '2030-08-02'`)).toEqual({ finished: false, errors: 3 });

@@ -153,7 +153,7 @@ async function loadConfig(sql: Sql, domain: string, mode: AppMode, lpKey: string
   const config: SdkLpConfig = {
     v: 1,
     lp_key: lpKey,
-    checkout_open: sales === "open" && legal !== undefined && settings.enabledMethods.length > 0,
+    checkout_open: sales === "open" && legal !== undefined && (lp.gateway !== "midtrans" || settings.enabledMethods.length > 0),
     adnets: details.adnets,
     pixels,
     midtrans_env: settings.midtransEnvironment,

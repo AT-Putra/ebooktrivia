@@ -6,14 +6,15 @@
 //     are checked against each vendor's id format here and must be re-checked where they are used;
 //   - domains: Owner (lp_domain.register, §10 item 18), checked by lp-domains.ts.
 import { randomBytes } from "node:crypto";
-import { SDK_PATTERNS } from "@ebooktrivia/core";
+import { type AppMode, type PaymentGateway, SDK_PATTERNS } from "@ebooktrivia/core";
 import { type FieldKind, type Tx, withAudit } from "../audit.ts";
 import type { Sql } from "../db.ts";
 import { auditedChange } from "./audited.ts";
+import { requireDuitku } from "./duitku.ts";
 import { InvalidInput, singleLine } from "./fields.ts";
 import { checkLpDomain, LP_DOMAIN_MESSAGES } from "./lp-domains.ts";
 
-const LP_FIELDS: Readonly<Record<string, FieldKind>> = { name: "value", program_id: "value", active: "value", adnet_ids: "value", lp_key: "value" };
+const LP_FIELDS: Readonly<Record<string, FieldKind>> = { name: "value", program_id: "value", active: "value", gateway: "value", adnet_ids: "value", lp_key: "value" };
 const PIXEL_FIELDS: Readonly<Record<string, FieldKind>> = { meta: "value", tiktok: "value", gtag: "value", gtag_label: "value" };
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -80,8 +81,8 @@ export async function createLandingPage(sql: Sql, input: { readonly name: string
 }
 
 async function lockLp(tx: Tx, id: string) {
-  const [row] = await tx<{ name: string; program_id: string; active: boolean; pixels: Record<string, unknown> }[]>`
-    SELECT name, program_id, active, pixels FROM public.landing_pages WHERE id = ${id} FOR UPDATE`;
+  const [row] = await tx<{ name: string; program_id: string; active: boolean; gateway: string; pixels: Record<string, unknown> }[]>`
+    SELECT name, program_id, active, gateway, pixels FROM public.landing_pages WHERE id = ${id} FOR UPDATE`;
   if (row === undefined) throw new InvalidInput("This landing page no longer exists.");
   return row;
 }
@@ -94,11 +95,12 @@ export async function renameLandingPage(sql: Sql, id: string, name: string): Pro
   });
 }
 
-/** Owner: program, active, allowed adnets. The program cannot change once the page has orders. */
+/** Owner: program, gateway, active, allowed adnets. The program cannot change once the page has orders; the gateway can, for new orders. */
 export async function updateLandingPageSettings(
   sql: Sql,
+  mode: AppMode,
   id: string,
-  input: { readonly programId: string; readonly active: boolean; readonly adnetIds: readonly string[] },
+  input: { readonly programId: string; readonly gateway: PaymentGateway; readonly active: boolean; readonly adnetIds: readonly string[] },
 ): Promise<void> {
   await auditedChange(
     sql,
@@ -108,9 +110,10 @@ export async function updateLandingPageSettings(
         const [orders] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM public.orders WHERE landing_page_id = ${id}`;
         if ((orders?.n ?? 0) > 0) throw new InvalidInput("This landing page has orders, so its program cannot change. Create a new landing page instead.");
       }
+      if (input.gateway === "duitku" && (input.active || before.gateway !== "duitku")) await requireDuitku(tx, mode, input.programId);
       const adnetsBefore = (await tx<{ adnet_id: string }[]>`SELECT adnet_id FROM public.landing_page_adnets WHERE landing_page_id = ${id} ORDER BY adnet_id`).map((r) => r.adnet_id);
       const adnetIds = [...new Set(input.adnetIds)].sort();
-      await tx`UPDATE public.landing_pages SET program_id = ${input.programId}, active = ${input.active}, updated_at = clock_timestamp() WHERE id = ${id}`;
+      await tx`UPDATE public.landing_pages SET program_id = ${input.programId}, gateway = ${input.gateway}, active = ${input.active}, updated_at = clock_timestamp() WHERE id = ${id}`;
       await tx`DELETE FROM public.landing_page_adnets WHERE landing_page_id = ${id}`;
       if (adnetIds.length > 0) {
         await tx`INSERT INTO public.landing_page_adnets ${tx(adnetIds.map((adnet_id) => ({ landing_page_id: id, adnet_id })))}`;
@@ -120,8 +123,8 @@ export async function updateLandingPageSettings(
         entityType: "landing_page",
         entityId: id,
         fields: LP_FIELDS,
-        before: { program_id: before.program_id, active: before.active, adnet_ids: adnetsBefore },
-        after: { program_id: input.programId, active: input.active, adnet_ids: adnetIds },
+        before: { program_id: before.program_id, gateway: before.gateway, active: before.active, adnet_ids: adnetsBefore },
+        after: { program_id: input.programId, gateway: input.gateway, active: input.active, adnet_ids: adnetIds },
       });
     },
     { "23503": "The chosen program or adnet does not exist." },
@@ -177,6 +180,7 @@ export interface LandingPageRow {
   readonly name: string;
   readonly programId: string;
   readonly programName: string;
+  readonly gateway: string;
   readonly active: boolean;
   /** 'external' (the page loads the snippet itself) or 'zip' (hosted here, US-023). */
   readonly hosting: string;
@@ -186,8 +190,8 @@ export interface LandingPageRow {
 }
 
 export async function listLandingPages(sql: Sql): Promise<LandingPageRow[]> {
-  const rows = await sql<{ id: string; lp_key: string; name: string; program_id: string; program_name: string; active: boolean; hosting: string; pixels: Record<string, unknown>; adnet_ids: string[]; domains: { id: string; host: string }[] }[]>`
-    SELECT lp.id, lp.lp_key, lp.name, lp.program_id, p.name AS program_name, lp.active, lp.hosting, lp.pixels,
+  const rows = await sql<{ id: string; lp_key: string; name: string; program_id: string; program_name: string; gateway: string; active: boolean; hosting: string; pixels: Record<string, unknown>; adnet_ids: string[]; domains: { id: string; host: string }[] }[]>`
+    SELECT lp.id, lp.lp_key, lp.name, lp.program_id, p.name AS program_name, lp.gateway, lp.active, lp.hosting, lp.pixels,
            coalesce((SELECT array_agg(a.adnet_id ORDER BY a.adnet_id) FROM public.landing_page_adnets a WHERE a.landing_page_id = lp.id), '{}') AS adnet_ids,
            coalesce((SELECT json_agg(json_build_object('id', d.id, 'host', d.host) ORDER BY d.host) FROM public.lp_domains d WHERE d.landing_page_id = lp.id), '[]') AS domains
       FROM public.landing_pages lp JOIN public.programs p ON p.id = lp.program_id
@@ -199,6 +203,7 @@ export async function listLandingPages(sql: Sql): Promise<LandingPageRow[]> {
     name: r.name,
     programId: r.program_id,
     programName: r.program_name,
+    gateway: r.gateway,
     active: r.active,
     hosting: r.hosting,
     pixels: { meta: str(r.pixels["meta"]), tiktok: str(r.pixels["tiktok"]), gtag: str(r.pixels["gtag"]), gtag_label: str(r.pixels["gtag_label"]) },

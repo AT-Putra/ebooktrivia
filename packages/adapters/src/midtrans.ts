@@ -13,22 +13,15 @@
 //   - Every call goes through the injected HttpFetch (createSafeFetch in production).
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { GatewayError, type GatewayErrorCode, type GatewayErrorOptions, gatewayJson, isRetryLater } from "./gateway-error.ts";
 import { type HttpFetch, type HttpResponse, isRecord, stringField } from "./http.ts";
-import { isSafeFetchError } from "./safe-fetch.ts";
 
-export type MidtransErrorCode = "rejected" | "unauthorized" | "unavailable" | "bad_response" | "bad_signature";
+export type MidtransErrorCode = GatewayErrorCode;
 
-export class MidtransError extends Error {
-  readonly code: MidtransErrorCode;
-  /** Safe to retry later (network, timeout, 5xx); a rejection or a bad signature is not. */
-  readonly retryable: boolean;
-  readonly messages: readonly string[];
-  constructor(code: MidtransErrorCode, message: string, options: { retryable?: boolean; messages?: readonly string[]; cause?: unknown } = {}) {
-    super(message, { cause: options.cause });
+export class MidtransError extends GatewayError {
+  constructor(code: GatewayErrorCode, message: string, options: GatewayErrorOptions = {}) {
+    super(code, message, options);
     this.name = "MidtransError";
-    this.code = code;
-    this.retryable = options.retryable ?? false;
-    this.messages = options.messages ?? [];
   }
 }
 
@@ -86,6 +79,8 @@ export interface MidtransStatus {
   readonly paymentType: string | undefined;
   readonly currency: string | undefined;
   readonly transactionTime: string | undefined;
+  /** What the gateway charges us for this payment, whole rupiah, when its answer says so (Duitku). */
+  readonly feeIdr?: number | undefined;
 }
 
 /** The fields a notification or status body must carry for its signature to be checked. */
@@ -225,30 +220,7 @@ async function send(cfg: MidtransConfig, url: string, init: { method: string; bo
   }
 }
 
-/** The body could not be read (timeout, abort, reset): transient, unlike a body that is not JSON. */
-function isTransientReadError(error: unknown): boolean {
-  if (isSafeFetchError(error)) return error.code === "timeout" || error.code === "request_failed";
-  if (error instanceof DOMException) return error.name === "TimeoutError" || error.name === "AbortError";
-  return error instanceof TypeError;
-}
-
-/** Statuses that ask the client to come back later. */
-const RETRY_LATER = new Set([408, 429]);
-
-async function jsonOf(response: HttpResponse): Promise<Record<string, unknown>> {
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    if (isTransientReadError(error)) throw new MidtransError("unavailable", "Midtrans answer could not be read", { retryable: true, cause: error });
-    throw new MidtransError("bad_response", `Midtrans answered ${String(response.status)} without JSON`, {
-      retryable: response.status >= 500 || RETRY_LATER.has(response.status),
-      cause: error,
-    });
-  }
-  if (!isRecord(body)) throw new MidtransError("bad_response", "Midtrans answered with a non-object body", { retryable: response.status >= 500 });
-  return body;
-}
+const jsonOf = (response: HttpResponse): Promise<Record<string, unknown>> => gatewayJson("Midtrans", response, (code, message, options) => new MidtransError(code, message, options));
 
 function errorMessages(body: Record<string, unknown>): string[] {
   const list = body["error_messages"];
@@ -260,7 +232,7 @@ function errorMessages(body: Record<string, unknown>): string[] {
 function failure(response: HttpResponse, body: Record<string, unknown>, what: string): MidtransError {
   const messages = errorMessages(body);
   if (response.status === 401) return new MidtransError("unauthorized", `${what}: server key refused`, { messages });
-  if (response.status >= 500 || RETRY_LATER.has(response.status)) {
+  if (isRetryLater(response.status)) {
     return new MidtransError("unavailable", `${what}: Midtrans error ${String(response.status)}`, { retryable: true, messages });
   }
   return new MidtransError("rejected", `${what}: rejected (${String(response.status)})`, { messages });

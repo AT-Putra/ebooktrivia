@@ -4,11 +4,12 @@
 // plan §10 item 18), with the registrable-domain check of lib/settings/lp-domains.ts. Hosted ZIP
 // versions: Owner (lp_zip.publish, US-023). A change to what is served (domains, active, the live
 // version) re-links /srv/lp/hosts right after its commit (lib/settings/lp-hosting.ts).
+import { isPaymentGateway } from "@ebooktrivia/core";
 import type { SaveState } from "../../../../lib/form-state.ts";
 import { adminAction } from "../../../../lib/next/actions.ts";
 import { saveResult } from "../../../../lib/next/settings-result.ts";
 import { clearCapiToken, parseCapiPlatform, setCapiToken } from "../../../../lib/settings/conversions.ts";
-import { checkbox, formValue, uuid } from "../../../../lib/settings/fields.ts";
+import { checkbox, formValue, InvalidInput, uuid } from "../../../../lib/settings/fields.ts";
 import { activateLpVersion, stopLpHosting, syncLpHostsQuietly } from "../../../../lib/settings/lp-hosting.ts";
 import { createLandingPage, parseLpName, parsePixels, registerDomain, removeDomain, renameLandingPage, updateLandingPageSettings, updatePixels } from "../../../../lib/settings/landing-pages.ts";
 
@@ -31,8 +32,11 @@ export const renameLandingPageAction = adminAction({ permission: "landing_page.c
 export const updateLandingPageSettingsAction = adminAction({ permission: "landing_page.settings.edit" }, async ({ rt }, _previous: SaveState, form: FormData): Promise<SaveState> =>
   saveResult(PATH, async () => {
     const adnetIds = form.getAll("adnetId").map((v) => uuid(typeof v === "string" ? v : ""));
-    await updateLandingPageSettings(rt.sql, uuid(formValue(form, "landingPageId")), {
+    const gateway = formValue(form, "gateway");
+    if (!isPaymentGateway(gateway)) throw new InvalidInput("Choose the payment gateway.");
+    await updateLandingPageSettings(rt.sql, rt.settings.mode, uuid(formValue(form, "landingPageId")), {
       programId: uuid(formValue(form, "programId"), "Choose the program."),
+      gateway,
       active: checkbox(form, "active"),
       adnetIds,
     });

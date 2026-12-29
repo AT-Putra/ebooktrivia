@@ -22,7 +22,7 @@ export default async function MidtransPage() {
   const sealing = rt.settings.sealer?.scopes.includes("payment") === true;
   return (
     <>
-      <PageHeading title="Midtrans" description="Snap redirect payments. Sandbox and production keys are kept apart; switching environments is audited." />
+      <PageHeading title="Midtrans" description="Snap redirect payments. Sandbox and production keys are kept apart; switching environments is audited and covers Duitku too." />
       <Card>
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="text-base">Environment</CardTitle>

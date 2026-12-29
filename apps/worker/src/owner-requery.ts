@@ -11,10 +11,10 @@
 //   finalize  payments.ts applyRequery for each answer, in the outbox finalize transaction, exactly as a notification or the
 //             reconciliation would (order row lock, stale answers dropped, the Owner's recorded decision honoured).
 // The page shows the new statuses on its next load; the Owner may still decide either way afterwards.
-import { getTransactionStatus, MidtransError, type MidtransStatus } from "@ebooktrivia/adapters";
-import { isUuid, OWNER_REQUERY_MAX_ATTEMPTS, OWNER_REQUERY_MIN_INTERVAL_MS } from "@ebooktrivia/core";
+import { GatewayError, type MidtransStatus } from "@ebooktrivia/adapters";
+import { isUuid, OWNER_REQUERY_MAX_ATTEMPTS, OWNER_REQUERY_MIN_INTERVAL_MS, type PaymentGateway } from "@ebooktrivia/core";
 import type { OutboxConsumer } from "./outbox-consumer.ts";
-import { applyRequery, type AttemptRef, type PaymentDeps, requeryInstant } from "./payments.ts";
+import { applyRequery, type AttemptRef, gatewayStatuses, type PaymentDeps, requeryInstant } from "./payments.ts";
 
 export const OWNER_REQUERY_TOPIC = "payment.requery";
 /** An order has at most 5 attempts (core MAX_SNAP_ATTEMPTS) of one 5 s re-query each, plus the finalize. */
@@ -39,18 +39,19 @@ export function createOwnerRequeryConsumer(deps: PaymentDeps): OutboxConsumer {
         deps.log.info({ orderId, status: state?.status ?? null, recent: state?.recent ?? false }, "owner re-query skipped");
         return undefined;
       }
-      const attempts = await sql<{ id: string; n: number; midtrans_order_id: string }[]>`
-        SELECT id, n, midtrans_order_id FROM public.midtrans_attempts WHERE order_id = ${orderId} ORDER BY n`;
-      const midtrans = await deps.midtrans(sql);
+      const attempts = await sql<{ id: string; n: number; midtrans_order_id: string; gateway: PaymentGateway }[]>`
+        SELECT id, n, midtrans_order_id, gateway FROM public.midtrans_attempts WHERE order_id = ${orderId} ORDER BY n`;
+      const openGateway = gatewayStatuses(deps, sql);
       const answers: { attempt: AttemptRef; status: MidtransStatus; requeriedAt: Date }[] = [];
       for (const a of attempts) {
+        const ask = await openGateway(a.gateway);
         const requeriedAt = await requeryInstant(sql, deps.clock);
         let status: MidtransStatus | undefined;
         try {
-          status = await getTransactionStatus(midtrans, a.midtrans_order_id);
+          status = await ask(a.midtrans_order_id);
         } catch (error) {
           // The stored error names the code only (no Midtrans id or payload: outbox last_error).
-          throw new Error(`Midtrans status re-query failed (${error instanceof MidtransError ? error.code : "error"})`, { cause: error });
+          throw new Error(`payment status re-query failed (${error instanceof GatewayError ? error.code : "error"})`, { cause: error });
         }
         if (status !== undefined) answers.push({ attempt: { id: a.id, orderId, n: a.n, midtransOrderId: a.midtrans_order_id }, status, requeriedAt });
       }

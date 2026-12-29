@@ -20,5 +20,13 @@ Consequences for us:
 - **POP cannot limit an order to a list of methods** (`paymentMethod` takes one code or none), so methods are switched on and off in Duitku's
   dashboard, not in our console.
 - The answer of the status check carries no signature, unlike Midtrans': it is trusted because we asked over HTTPS. It returns the real `fee`.
-- No refund call is documented for POP: refunds are made in Duitku's dashboard and recorded in the Review queue.
+- No refund call is documented for POP: refunds are made in Duitku's dashboard. **We do not learn of them:** no status means "refunded", so the
+  order stays paid here (prizes, revenue and the adnet's postback included) unless the status check turns out to change after a refund.
+
+To find out on the sandbox, before production:
+
+1. The status answer for an invoice nobody opened, and for an unknown order id (we expect HTTP 404).
+2. The formats of `amount` and `fee`, and whether `fee` is 0 when it is not known yet.
+3. The status after a refund (above).
+4. Whether `02` can appear while the invoice can still be paid, and whether a fee charged to the buyer changes `amount`.
 - Sandbox cards: 4000 0000 0000 0044 and 5500 0000 0000 0004, 03/33, CVV 123. Virtual accounts have a demo payment page.

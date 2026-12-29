@@ -78,6 +78,15 @@ failed for a reason that is not Valkey, settings or the Midtrans key). Page on a
 Two answers of one Midtrans attempt are ordered by the instant their request was SENT, read from the **database clock** (`requeryInstant`), so a worker
 whose own clock is wrong cannot make an older answer overwrite a newer one. The stale one is dropped without changing anything.
 
+## Duitku
+
+- A landing page uses Midtrans or Duitku: console, **Landing pages**, "Payment gateway". The keys are on the **Duitku** page; the environment (sandbox or production) is
+  switched on the Midtrans page for both.
+- Everything on this page holds for both gateways: PAID only after our own status check, the nightly reconciliation, the Review queue (its table names the gateway of
+  each attempt). Trouble at one gateway does not keep the other one's orders from being checked; the run is then repeated.
+- The payment methods buyers see are chosen in Duitku's dashboard. The fee in the profit report is the one Duitku reports.
+- **A refund made in Duitku's dashboard does not reach us** ([spikes/duitku.md](../spikes/duitku.md)): the order stays PAID here, with the buyer's place in the contest.
+
 ## Alerts of this runbook
 
 | Alert | Severity | Meaning |

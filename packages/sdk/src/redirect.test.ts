@@ -70,6 +70,28 @@ describe("snapRedirectTarget", () => {
     });
   });
 
+  it("accepts Duitku's payment page of the configured environment, that address with its one parameter and nothing else", () => {
+    const page = "https://app-sandbox.duitku.com/redirect_checkout?reference=DS1234526ABC";
+    expect(snapRedirectTarget(page, "sandbox")).toBe(page);
+    expect(snapRedirectTarget("https://app-prod.duitku.com/redirect_checkout?reference=D-1", "production")).toBe("https://app-prod.duitku.com/redirect_checkout?reference=D-1");
+    for (const bad of [
+      page.replace("sandbox", "prod"),
+      page.replace("https:", "http:"),
+      page.replace(".com/", ".com:8443/"),
+      page.replace("https://", "https://user@"),
+      page.replace("duitku.com", "duitku.com.evil.example.test"),
+      page.replace("redirect_checkout", "other"),
+      `${page}&next=https://evil.example.test`,
+      `${page}#x`,
+      `${page}#`,
+      "https://app-sandbox.duitku.com/redirect_checkout",
+      "https://app-sandbox.duitku.com/redirect_checkout?reference=",
+      `https://app-sandbox.duitku.com/redirect_checkout?reference=${"a".repeat(65)}`,
+    ]) {
+      expect(snapRedirectTarget(bad, "sandbox"), bad).toBeNull();
+    }
+  });
+
   it("refuses values that are not strings", () => {
     for (const value of [undefined, null, 42, {}, [SANDBOX], { toString: () => SANDBOX }]) expect(snapRedirectTarget(value, "sandbox")).toBeNull();
   });

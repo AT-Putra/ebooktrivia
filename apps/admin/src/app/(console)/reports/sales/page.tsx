@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ORDER_STATUSES } from "@ebooktrivia/core";
+import { gatewayLabel, ORDER_STATUSES } from "@ebooktrivia/core";
 import { Card, CardTitle } from "@ebooktrivia/ui/components/card";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@ebooktrivia/ui/components/table";
 import { DailyChart } from "../../../../components/reports/daily-chart.tsx";
@@ -76,7 +76,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
           all="All sources"
           options={[{ value: "organic", label: "Organic (no click id)" }, ...options.adnets.map((a) => ({ value: a.id, label: a.name }))]}
         />
-        <FilterSelect id="f-gateway" name="gateway" label="Gateway" value={filters.gateway} all="All gateways" options={options.gateways.map((g) => ({ value: g, label: g === "midtrans" ? "Midtrans" : g }))} />
+        <FilterSelect id="f-gateway" name="gateway" label="Page's gateway now" value={filters.gateway} all="All gateways" options={options.gateways.map((g) => ({ value: g, label: gatewayLabel(g) }))} />
         <FilterSelect id="f-status" name="status" label="Order status" value={filters.status} all="All statuses" options={ORDER_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s] }))} />
       </FilterForm>
       <AsOf asOf={asOf} stale={isStale(asOf, now)} />

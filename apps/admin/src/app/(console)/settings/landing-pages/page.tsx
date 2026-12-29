@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PAYMENT_GATEWAYS } from "@ebooktrivia/core";
 import { Badge } from "@ebooktrivia/ui/components/badge";
 import { Card, CardDescription, CardTitle } from "@ebooktrivia/ui/components/card";
 import { ActionForm } from "../../../../components/settings/action-form.tsx";
@@ -92,6 +93,7 @@ export default async function LandingPagesPage() {
               <ActionForm action={updateLandingPageSettingsAction} submitLabel="Save settings" variant="secondary">
                 <input type="hidden" name="landingPageId" value={page.id} />
                 <SelectField id={`lp-program-${page.id}`} name="programId" label="Program" options={programOptions} defaultValue={page.programId} />
+                <SelectField id={`lp-gateway-${page.id}`} name="gateway" label="Payment gateway" options={PAYMENT_GATEWAYS.map((g) => ({ value: g.code, label: g.label }))} defaultValue={page.gateway} />
                 <CheckboxField id={`lp-active-${page.id}`} name="active" label="Active (checkout open)" defaultChecked={page.active} />
                 <fieldset className="flex flex-col gap-1">
                   <legend className="text-sm font-medium">Allowed adnets</legend>

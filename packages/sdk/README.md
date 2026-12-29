@@ -155,7 +155,7 @@ Rules for the server side:
 - `event_id` is the order's `orders.event_id`. For a reused open order (the same buyer on the landing page within 30 minutes, AC-T8: the
   same phone AND name AND e-mail, compared trimmed, NFC, whitespace collapsed and lowercased; Owner decision D1, US-020) the
   response carries the same `event_id`, the stored `snap_redirect_url` and `deduped: true`: the SDK fires no pixel for it.
-- `snap_redirect_url` must be an https URL on the Snap host of `midtrans_env` with a Snap payment page path; the SDK refuses anything else.
+- `snap_redirect_url` must be the payment page of `midtrans_env`: a Snap page on the Snap host, or Duitku's `redirect_checkout` page; the SDK refuses anything else.
 - A Cap token is single use (the API marks it with the `ReplayStore`) and valid only for the landing page it was solved for, so after
   any answer the SDK solves a fresh one.
 - The SDK validates every response by hand (shape, types, lowercase-UUID `event_id`, integer `value_idr`, pixel ids in each vendor's format);
@@ -223,7 +223,9 @@ The SDK can clear and control only what it owns. The landing page must therefore
 
 ## The redirect guard
 
-`snap_redirect_url` is the only server-supplied URL the SDK navigates to. It must parse as `https:` on exactly `app.sandbox.midtrans.com`
+`snap_redirect_url` is the only server-supplied URL the SDK navigates to. For a page on Duitku it is
+`https://app-sandbox.duitku.com/redirect_checkout?reference=<reference>` (`app-prod` in production), that one parameter and nothing else. For
+Midtrans it must parse as `https:` on exactly `app.sandbox.midtrans.com`
 (`midtrans_env: "sandbox"`) or `app.midtrans.com` (`"production"`), no port, no user info, **no query and no fragment, and a path of the
 Snap payment page shape** `/snap/v<N>/(redirection|vtweb)/<token>` with a token of letters, digits and hyphens (Midtrans' documentation
 shows `/snap/v2/vtweb/{token}` and `/snap/v3/redirection/{snap_token}`; the sandbox returns `/snap/v4/redirection/{token}`; any version
@@ -248,7 +250,7 @@ usable.
 
 | File | Cache (Caddy, `api.<DOMAIN>/sdk/`) | |
 |---|---|---|
-| `sdk-v1.0.0.js` | `public, max-age=31536000, immutable` | the SDK, named after `package.json`'s version. **Bump the version for every change**: a published versioned file is never overwritten (`build-images.sh sdk` refuses a changed file with the same name) |
+| `sdk-v1.0.1.js` | `public, max-age=31536000, immutable` | the SDK, named after `package.json`'s version. **Bump the version for every change**: a published versioned file is never overwritten (`build-images.sh sdk` refuses a changed file with the same name) |
 | `v1.js` | `public, max-age=300` | the alias the snippet uses; a byte-for-byte copy of the newest `v1.x.y`. A new release reaches pages within 5 minutes |
 | `cap-v0.1.62.js` | `public, max-age=31536000, immutable` | the Cap widget, named after its version |
 | `cap-wasm-v0.0.8.wasm`, `cap-hashwx-v0.0.8.wasm` | `public, max-age=31536000, immutable` | the widget's WebAssembly solvers (`@cap.js/wasm`), `Content-Type: application/wasm` |

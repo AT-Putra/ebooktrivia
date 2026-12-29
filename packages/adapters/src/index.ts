@@ -42,6 +42,19 @@ export {
   type SnapTransaction,
   verifySignature,
 } from "./midtrans.ts";
+export {
+  createDuitkuInvoice,
+  DUITKU_ENDPOINTS,
+  type DuitkuConfig,
+  type DuitkuCredentials,
+  duitkuCredentialsSecret,
+  DuitkuError,
+  getDuitkuStatus,
+  parseDuitkuCallback,
+  parseDuitkuCredentials,
+  verifyDuitkuCallback,
+} from "./duitku.ts";
+export { GatewayError, type GatewayErrorCode } from "./gateway-error.ts";
 export { FILE_URL_TTL_SECONDS, type FileUrlCheck, MAX_FILE_URL_TTL_SECONDS, signFileUrl, verifyFileUrl } from "./signed-url.ts";
 export {
   type AckEvent,

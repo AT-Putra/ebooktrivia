@@ -77,3 +77,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(?:^|/)apps/admin/src/app/\(console\)/orders/review/actions\.test\.ts$''']
 regexes = ['''^0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f$''']
+
+[[allowlists]]
+description = "Duitku tests: two made-up API keys (a run of counting hex digits), never issued by anyone"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)(?:packages/adapters/src/duitku\.test\.ts|apps/admin/test/duitku\.int\.test\.ts)$''']
+regexes = ['''^0123456789abcdef0123456789ab(?:cdef|WXYZ)$''']

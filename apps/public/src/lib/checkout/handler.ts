@@ -21,8 +21,8 @@
 // Anything unexpected (PostgreSQL, Valkey, the settings or the Midtrans key missing) is 503
 // unavailable. Bad attribution is dropped and an unknown visit_id ignored; neither fails a checkout.
 import { randomUUID } from "node:crypto";
-import { type CapProvider, createSnapTransaction, type HttpFetch, MIDTRANS_ENDPOINTS, MidtransError } from "@ebooktrivia/adapters";
-import { type AppMode, type MidtransMethod, midtransOrderId, salesState } from "@ebooktrivia/core";
+import { type CapProvider, GatewayError, type HttpFetch } from "@ebooktrivia/adapters";
+import { type AppMode, midtransOrderId, salesState } from "@ebooktrivia/core";
 import { SDK_PATTERNS, type SdkCheckoutResponse } from "@ebooktrivia/core/sdk-contract";
 import type { SecretOpener } from "@ebooktrivia/crypto";
 import { clientIp, throttleBucket } from "@ebooktrivia/edge";
@@ -32,18 +32,16 @@ import type { Logger } from "../log.ts";
 import { hitRateLimits, isValkeyUnavailable, phoneKey, type RateDecision, type Valkey } from "../valkey.ts";
 import {
   allowedAdnets,
-  type CheckoutSettings,
   isServerKeyUnavailable,
   isSettingsUnavailable,
   type LandingPage,
   landingPageHosts,
   loadCheckoutSettings,
   loadLandingPage,
-  midtransServerKey,
   publishedLegal,
-  SettingsUnavailable,
   visitBelongs,
 } from "./data.ts";
+import { definitelyNotCreated, type Gateway, openGateway } from "./gateways.ts";
 import { openOrder, type OrderRef, snapCreated, snapFailed, waitForUrl } from "./orders.ts";
 import { parseCheckoutRequest, sanitizeAttribution } from "./request.ts";
 
@@ -152,8 +150,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
       return errorResponse("validation", origin, { fields: { consent: "outdated" } });
     }
     // Before the Cap check: a deployment that cannot take orders never spends a buyer's token.
-    if (settings.enabledMethods.length === 0) throw new SettingsUnavailable("midtrans.enabled_methods");
-    const serverKey = await midtransServerKey(deps.sql, deps.opener, settings.midtransEnvironment);
+    const gateway = await openGateway(deps, settings, lp.gateway);
 
     if (!(await deps.capFor(lp.id).verify(input.capToken))) {
       log("info", "checkout.refused", { reason: "captcha" });
@@ -196,7 +193,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
           continue;
         }
         case "snap":
-          return await createSnap(deps, { settings, serverKey, lp, input: openInput.input, opened, origin, log });
+          return await createSnap(deps, { gateway, lp, input: openInput.input, opened, origin, log });
       }
     }
     return errorResponse("unavailable", origin);
@@ -206,27 +203,17 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
       : isSettingsUnavailable(error)
         ? "settings_unavailable"
         : isServerKeyUnavailable(error)
-          ? "midtrans_key_unavailable"
+          ? "gateway_key_unavailable"
           : "internal";
     log("error", "checkout.failed", { reason }, error);
     return errorResponse("unavailable", origin);
   }
 }
 
-/**
- * True when Midtrans certainly did not create the transaction: it refused it (4xx, the server key), or
- * the request was never sent. A timeout, a 5xx or an answer that fails our checks (bad JSON, a token or
- * redirect host that is not Snap's, even on a 2xx) may stand for a real transaction: its attempt stays
- * `requested` for reconciliation (US-021).
- */
-const definitelyNotCreated = (error: unknown): boolean =>
-  error instanceof MidtransError ? error.code === "rejected" || error.code === "unauthorized" : error instanceof RangeError;
-
 async function createSnap(
   deps: CheckoutDeps,
   c: {
-    readonly settings: CheckoutSettings;
-    readonly serverKey: string;
+    readonly gateway: Gateway;
     readonly lp: LandingPage;
     readonly input: { readonly name: string; readonly email: string; readonly phone: string };
     readonly opened: { readonly order: OrderRef; readonly n: number; readonly expiryMinutes: number; readonly snapExpiresAt: Date; readonly reused: boolean };
@@ -238,34 +225,29 @@ async function createSnap(
   const started = Date.now();
   let snap: { token: string; redirectUrl: string };
   try {
-    snap = await createSnapTransaction(
-      { serverKey: c.serverKey, ...MIDTRANS_ENDPOINTS[c.settings.midtransEnvironment], fetch: deps.midtransFetch },
-      {
-        midtransOrderId: midtransOrderId(order.publicId, n),
-        grossAmountIdr: order.amountIdr,
-        expiryMinutes: c.opened.expiryMinutes,
-        // Midtrans counts the window from the buyer's method choice unless told: pin it to the instant snap_expires_at counts from.
-        startTime: new Date(c.opened.snapExpiresAt.getTime() - c.opened.expiryMinutes * 60_000),
-        item: { id: c.lp.productId, name: c.lp.productTitle },
-        // What Snap needs to show and prefill the payment page; nothing else about the buyer. A reused
-        // order belongs to the same buyer (D1), so these equal the stored details up to case and spaces.
-        customer: { firstName: c.input.name, email: c.input.email, phone: c.input.phone },
-        finishUrl: orderPageUrl(deps.domain, order.publicId),
-        enabledPayments: [...c.settings.enabledMethods] satisfies MidtransMethod[],
-      },
-    );
+    snap = await c.gateway.create({
+      attemptId: midtransOrderId(order.publicId, n),
+      amountIdr: order.amountIdr,
+      expiryMinutes: c.opened.expiryMinutes,
+      startTime: new Date(c.opened.snapExpiresAt.getTime() - c.opened.expiryMinutes * 60_000),
+      item: { id: c.lp.productId, name: c.lp.productTitle },
+      // What the payment page shows and prefills; nothing else about the buyer. A reused order belongs to the same buyer (D1), so these
+      // equal the stored details up to case and spaces.
+      customer: { name: c.input.name, email: c.input.email, phone: c.input.phone },
+      returnUrl: orderPageUrl(deps.domain, order.publicId),
+    });
   } catch (error) {
-    const code = error instanceof MidtransError ? error.code : "error";
-    await snapFailed(deps.sql, order, n, `snap:${code}`, definitelyNotCreated(error)).catch((writeError: unknown) => {
+    const code = error instanceof GatewayError ? error.code : "error";
+    await snapFailed(deps.sql, order, n, `${c.gateway.name === "midtrans" ? "snap" : c.gateway.name}:${code}`, definitelyNotCreated(error)).catch((writeError: unknown) => {
       c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
     });
-    c.log("warn", "checkout.snap_failed", { orderId: order.id, attempt: n, code, ms: Date.now() - started }, error);
+    c.log("warn", "checkout.snap_failed", { orderId: order.id, attempt: n, gateway: c.gateway.name, code, ms: Date.now() - started }, error);
     return errorResponse("gateway", c.origin);
   }
   if (!(await snapCreated(deps.sql, order, n, { ...snap, expiresAt: c.opened.snapExpiresAt }))) {
     c.log("warn", "checkout.snap_superseded", { orderId: order.id, attempt: n });
     return errorResponse("unavailable", c.origin);
   }
-  c.log("info", "checkout.created", { orderId: order.id, attempt: n, outcome: c.opened.reused ? "retried" : "new", ms: Date.now() - started });
+  c.log("info", "checkout.created", { orderId: order.id, attempt: n, gateway: c.gateway.name, outcome: c.opened.reused ? "retried" : "new", ms: Date.now() - started });
   return success(order, snap.redirectUrl, false, c.origin);
 }
