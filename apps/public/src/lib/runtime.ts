@@ -125,7 +125,8 @@ export async function createRuntime(env: Env): Promise<PublicRuntime> {
     cap: { sql, valkey, capFor, log: logEvent },
     sdk: { sql, valkey, domain: config.domain, mode: config.mode, configCache: createConfigCache(), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logEvent },
     webhooks: { sql, valkey, opener, serverKey: createMidtransKeyCache(config.mode), log: logEvent },
-    wahaWebhook: { sql, valkey, hmacSecret: config.wahaWebhookSecret, log: logEvent, readSealer: readSealer(env) },
+    // The development copy hears production's numbers too: it never marks a real buyer's chat as read.
+    wahaWebhook: { sql, valkey, hmacSecret: config.wahaWebhookSecret, log: logEvent, readSealer: config.mode === "development" ? undefined : readSealer(env) },
     files: { valkey, domain: config.domain, dataDir: config.dataDir, key: fileUrlKeyFromEnv(env), log: logEvent },
     order: { sql, valkey, domain: config.domain, log: logEvent },
     play,

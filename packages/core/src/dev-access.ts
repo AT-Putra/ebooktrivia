@@ -7,6 +7,8 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 export const DEV_ACCESS_SETTING = "dev.access_password";
+/** Phone numbers whose test data the console asked to clear (a JSON list); apps/worker dev-sync.ts clears them and empties the list. */
+export const DEV_RESET_SETTING = "dev.reset_requests";
 export const DEV_ACCESS_COOKIE = "__Secure-ebt_dev";
 export const DEV_ACCESS_TTL_MS = 30 * 24 * 3_600_000;
 export const DEV_PASSWORD_MIN = 10;
