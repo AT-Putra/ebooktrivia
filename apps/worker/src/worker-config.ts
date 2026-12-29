@@ -6,8 +6,8 @@
 // failpoint only through WORKER_FAILPOINT. With NODE_ENV=production every one of them is refused,
 // whatever its value, so a stray dev line in worker.env stops the process. NODE_ENV itself is
 // required, so the guard cannot fail open on a missing value.
-import { bool, ConfigError, type Env, int, type LogLevel, logLevel, nodeEnv, type NodeEnv, oneOf, optional, postgresUrl, required } from "./env.ts";
-import { WA_PROACTIVE_DELAY_MS } from "@ebooktrivia/core";
+import { bool, ConfigError, deploymentMode, type Env, int, type LogLevel, logLevel, nodeEnv, type NodeEnv, oneOf, optional, postgresUrl, required } from "./env.ts";
+import { type AppMode, WA_PROACTIVE_DELAY_MS } from "@ebooktrivia/core";
 import { FAILPOINTS, type FailpointName } from "./failpoint.ts";
 
 export const DEV_FLAG_ENV = [
@@ -29,6 +29,8 @@ export interface ValkeyConfig {
 
 export interface WorkerConfig {
   readonly nodeEnv: NodeEnv;
+  /** EBT_APP_MODE: the development copy is locked to the payment sandbox and to a small WhatsApp budget (core app-mode.ts). */
+  readonly mode: AppMode;
   readonly logLevel: LogLevel;
   readonly databaseUrl: string;
   readonly valkey: ValkeyConfig;
@@ -187,6 +189,7 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
   }
   return {
     nodeEnv: mode,
+    mode: deploymentMode(env),
     logLevel: logLevel(env),
     databaseUrl: postgresUrl(env, "DATABASE_URL_WORKER"),
     valkey: valkey(env, production),

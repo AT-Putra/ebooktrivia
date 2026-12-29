@@ -10,8 +10,10 @@
 //   - server keys: one per environment, sealed payment-scope secrets (midtrans.<env>.server_key).
 //     A sandbox key must look like a sandbox key and a production key like a production key, so the
 //     two cannot be swapped by mistake.
+// The development copy (EBT_APP_MODE) is locked to the sandbox: the switch and the production key are refused here, and the checkout,
+// the webhook and the worker ignore the stored environment anyway (core gatewayEnvironment).
 // None of these values is secret except the keys (public_rw reads app_settings).
-import { BPS_PER_UNIT, MIDTRANS_METHODS, type MidtransMethod } from "@ebooktrivia/core";
+import { type AppMode, BPS_PER_UNIT, gatewayEnvironment, MIDTRANS_METHODS, type MidtransMethod } from "@ebooktrivia/core";
 import { SECRET_NAMES } from "@ebooktrivia/db";
 import type postgres from "postgres";
 import { type AuditRecorder, type FieldKind, type Tx, withAudit } from "../audit.ts";
@@ -77,9 +79,9 @@ export function parseMethodsAndFees(form: FormData): Pick<MidtransSettings, "ena
   return { enabledMethods, fees };
 }
 
-function parseStored(rows: readonly { key: string; value: unknown }[]): MidtransSettings {
+function parseStored(rows: readonly { key: string; value: unknown }[], mode: AppMode): MidtransSettings {
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const env = byKey.get("midtrans.environment");
+  const env = gatewayEnvironment(byKey.get("midtrans.environment"), mode);
   const methods = byKey.get("midtrans.enabled_methods");
   const fees = byKey.get("midtrans.fees");
   const enabledMethods = Array.isArray(methods) ? methods.filter((m): m is MidtransMethod => typeof m === "string" && METHOD_CODES.includes(m)) : [];
@@ -95,14 +97,16 @@ function parseStored(rows: readonly { key: string; value: unknown }[]): Midtrans
   return { environment: env === "production" ? "production" : "sandbox", enabledMethods, fees: parsedFees };
 }
 
-async function readSettings(sql: Sql | Tx, lock: boolean): Promise<MidtransSettings> {
+async function readSettings(sql: Sql | Tx, lock: boolean, mode: AppMode = "production"): Promise<MidtransSettings> {
   const rows = lock
     ? await sql<{ key: string; value: unknown }[]>`SELECT key, value FROM public.app_settings WHERE key LIKE 'midtrans.%' FOR UPDATE`
     : await sql<{ key: string; value: unknown }[]>`SELECT key, value FROM public.app_settings WHERE key LIKE 'midtrans.%'`;
-  return parseStored(rows);
+  return parseStored(rows, mode);
 }
 
-export const getMidtransSettings = (sql: Sql): Promise<MidtransSettings> => readSettings(sql, false);
+export const getMidtransSettings = (sql: Sql, mode: AppMode): Promise<MidtransSettings> => readSettings(sql, false, mode);
+
+const SANDBOX_ONLY = "Development mode always uses the sandbox.";
 
 async function putSetting(tx: Tx, audit: AuditRecorder, adminUserId: string, key: string, before: unknown, after: postgres.JSONValue): Promise<void> {
   await tx`
@@ -134,7 +138,8 @@ export async function updateMethodsAndFees(sql: Sql, adminUserId: string, input:
   });
 }
 
-export async function setEnvironment(sql: Sql, adminUserId: string, environment: MidtransEnvironment): Promise<void> {
+export async function setEnvironment(sql: Sql, mode: AppMode, adminUserId: string, environment: MidtransEnvironment): Promise<void> {
+  if (mode === "development") throw new InvalidInput(SANDBOX_ONLY);
   await withAudit(sql, async (tx, audit) => {
     const before = await readSettings(tx, true);
     if (before.environment === environment) throw new InvalidInput(`Midtrans already runs in ${environment}.`);
@@ -155,6 +160,7 @@ export function parseServerKey(environment: MidtransEnvironment, raw: string): s
 }
 
 export async function setServerKey(sql: Sql, settings: SettingsConfig, environment: MidtransEnvironment, raw: string): Promise<void> {
+  if (settings.mode === "development" && environment === "production") throw new InvalidInput(SANDBOX_ONLY);
   const sealer = requireSealer(settings, "payment");
   const key = parseServerKey(environment, raw);
   await auditedChange(

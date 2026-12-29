@@ -15,8 +15,10 @@ export const metadata: Metadata = { title: "Midtrans | Admin Console" };
 export default async function MidtransPage() {
   await requireAdmin({ permission: "midtrans.edit" });
   const rt = await getRuntime();
-  const [settings, keys] = await Promise.all([getMidtransSettings(rt.sql), serverKeyStatuses(rt.sql)]);
+  const [settings, keys] = await Promise.all([getMidtransSettings(rt.sql, rt.settings.mode), serverKeyStatuses(rt.sql)]);
   const other = settings.environment === "sandbox" ? "production" : "sandbox";
+  const development = rt.settings.mode === "development";
+  const environments = development ? (["sandbox"] as const) : MIDTRANS_ENVIRONMENTS;
   const sealing = rt.settings.sealer?.scopes.includes("payment") === true;
   return (
     <>
@@ -28,15 +30,19 @@ export default async function MidtransPage() {
             {settings.environment === "production" ? "Production" : "Sandbox"}
           </Badge>
         </div>
-        <ActionForm inlineActions action={setMidtransEnvironmentAction} submitLabel={`Switch to ${other}`} variant="outline" className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-          <input type="hidden" name="environment" value={other} />
-          <TextField id="mt-confirm" name="confirm" label={`Type "${other}" to confirm`} maxLength={20} />
-        </ActionForm>
+        {development ? (
+          <CardDescription data-testid="midtrans-sandbox-lock">Development mode always uses the sandbox. No payment here is ever real.</CardDescription>
+        ) : (
+          <ActionForm inlineActions action={setMidtransEnvironmentAction} submitLabel={`Switch to ${other}`} variant="outline" className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+            <input type="hidden" name="environment" value={other} />
+            <TextField id="mt-confirm" name="confirm" label={`Type "${other}" to confirm`} maxLength={20} />
+          </ActionForm>
+        )}
       </Card>
       <Card>
         <CardTitle className="text-base">Server keys</CardTitle>
         <CardDescription>Write-only: the console can never show a saved key, only that it is set and its last 4 characters.</CardDescription>
-        {MIDTRANS_ENVIRONMENTS.map((env) => (
+        {environments.map((env) => (
           <div key={env} className="flex flex-col gap-2 border-t pt-3" data-testid={`midtrans-key-${env}`}>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">{env === "sandbox" ? "Sandbox" : "Production"} server key</span>

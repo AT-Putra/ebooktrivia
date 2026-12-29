@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./app-mode": "./src/app-mode.ts",
     "./cs-contact": "./src/cs-contact.ts",
     "./paid-page": "./src/paid-page.ts",
     "./hosts": "./src/hosts.ts",

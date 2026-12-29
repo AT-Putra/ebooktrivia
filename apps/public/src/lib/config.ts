@@ -3,6 +3,7 @@
 // and is retried on the next one. Messages name the variable, never its value.
 //
 //   NODE_ENV              required: production, development or test.
+//   EBT_APP_MODE          development: this is the development copy, locked to the payment sandbox (core app-mode.ts). Unset in production.
 //   DOMAIN                the base domain: the Snap finish URL is https://order.<DOMAIN>/{publicId}
 //                         (AC-S10; the page itself is US-022). Lowercase ASCII / punycode.
 //   DATABASE_URL_PUBLIC   postgres:// URL of a LOGIN role in group public_rw only (checked at start).
@@ -39,7 +40,7 @@
 //   PUBLIC_DEV_PLAY_ORIGIN
 //                         dev / test only: the play origin when it is not https://play.<DOMAIN> (the e2e
 //                         server on http://127.0.0.1:<port>). Refused with NODE_ENV=production.
-import { decodeSecretKey, normalizeHost } from "@ebooktrivia/core";
+import { type AppMode, appMode, decodeSecretKey, normalizeHost } from "@ebooktrivia/core";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -65,6 +66,7 @@ export interface ValkeyConfig {
 
 export interface PublicConfig {
   readonly production: boolean;
+  readonly mode: AppMode;
   readonly domain: string;
   readonly databaseUrl: string;
   readonly valkey: ValkeyConfig;
@@ -231,6 +233,14 @@ function wahaWebhookSecret(env: Env): string | undefined {
   return secret;
 }
 
+function modeOf(env: Env): AppMode {
+  try {
+    return appMode(env);
+  } catch {
+    throw new PublicConfigError("EBT_APP_MODE must be production or development");
+  }
+}
+
 export function loadPublicConfig(env: Env): PublicConfig {
   const production = nodeEnv(env);
   const leaked = FOREIGN_PRIVATE_KEYS.filter((name) => env[name] !== undefined);
@@ -250,6 +260,7 @@ export function loadPublicConfig(env: Env): PublicConfig {
   }
   return {
     production,
+    mode: modeOf(env),
     domain,
     databaseUrl: postgresUrl(env, "DATABASE_URL_PUBLIC"),
     valkey: parseValkey(env, production),

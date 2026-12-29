@@ -52,15 +52,21 @@ async function withEnvironment<T>(value: string, fn: () => Promise<T>): Promise<
 
 describe("midtransSource", () => {
   it("opens the sandbox server key as worker_rw and pins the environment's hosts", async () => {
-    const config = await midtransSource(createSecretOpener({ payment: keys.privateKey }), noFetch)(workerSql);
+    const config = await midtransSource(createSecretOpener({ payment: keys.privateKey }), noFetch, "production")(workerSql);
+    expect(config).toMatchObject({ serverKey: SERVER_KEY, snapBaseUrl: "https://app.sandbox.midtrans.com", apiBaseUrl: "https://api.sandbox.midtrans.com" });
+  });
+
+  it("development mode stays on the sandbox when the stored setting says production", async () => {
+    const source = midtransSource(createSecretOpener({ payment: keys.privateKey }), noFetch, "development");
+    const config = await withEnvironment("production", () => source(workerSql));
     expect(config).toMatchObject({ serverKey: SERVER_KEY, snapBaseUrl: "https://app.sandbox.midtrans.com", apiBaseUrl: "https://api.sandbox.midtrans.com" });
   });
 
   it("fails closed: another environment's key missing, a key it cannot open, an unknown environment", async () => {
-    const source = midtransSource(createSecretOpener({ payment: keys.privateKey }), noFetch);
+    const source = midtransSource(createSecretOpener({ payment: keys.privateKey }), noFetch, "production");
     expect(await withEnvironment("production", () => unavailable(source(workerSql)))).toMatch(/missing/);
     expect(await withEnvironment("staging", () => unavailable(source(workerSql)))).toMatch(/environment/);
-    const stranger = midtransSource(createSecretOpener({ payment: generateScopeKeyPair().privateKey }), noFetch);
+    const stranger = midtransSource(createSecretOpener({ payment: generateScopeKeyPair().privateKey }), noFetch, "production");
     expect(await unavailable(stranger(workerSql))).toMatch(/unreadable/);
   });
 });

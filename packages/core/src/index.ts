@@ -1,6 +1,7 @@
 // @ebooktrivia/core: pure domain logic (plan M2.4). No I/O, no DB, no network, no clock:
 // every time-dependent function takes `now`. node:crypto is used for HMAC, hashing, CSPRNG and
 // constant-time comparison only; node:net / node:url only to parse host names (hosts.ts).
+export * from "./app-mode.ts";
 export * from "./buyer-first.ts";
 export * from "./checkout.ts";
 export * from "./content-images.ts";

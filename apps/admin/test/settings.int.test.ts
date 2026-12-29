@@ -46,7 +46,7 @@ let ownerId = "";
 beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "ebt-admin-data-"));
   // Generous quotas here; the quota test uses its own strict settings.
-  settings = { domain: "example.test", dataDir, lpDir: null, pdfMaxBytes: 30 * 1024 * 1024, uploadMaxOpenSessions: 20, uploadMaxStagedBytes: 1024 * 1024 * 1024, sealer };
+  settings = { mode: "production", domain: "example.test", dataDir, lpDir: null, pdfMaxBytes: 30 * 1024 * 1024, uploadMaxOpenSessions: 20, uploadMaxStagedBytes: 1024 * 1024 * 1024, sealer };
   rt = newRuntime(undefined, settings);
   ownerId = (await createTestAdmin(rt, "owner")).userId;
 });
@@ -109,15 +109,27 @@ describe("write-only secrets (AC-A1/A2, plan M2.3)", () => {
   });
 
   it("production needs its own key, and a sandbox key is refused there", async () => {
-    await expect(as(() => setEnvironment(rt.sql, ownerId, "production"))).rejects.toThrow(/production server key/);
+    await expect(as(() => setEnvironment(rt.sql, "production", ownerId, "production"))).rejects.toThrow(/production server key/);
     await expect(as(() => setServerKey(rt.sql, settings, "production", "SB-Mid-server-abcdefgh1234"))).rejects.toThrow(InvalidInput);
     await as(() => setServerKey(rt.sql, settings, "production", `Mid-server-${suffix()}${suffix()}`));
-    await as(() => setEnvironment(rt.sql, ownerId, "production"));
+    await as(() => setEnvironment(rt.sql, "production", ownerId, "production"));
     const [env] = await root<{ value: unknown }[]>`SELECT value FROM app_settings WHERE key = 'midtrans.environment'`;
     expect(env?.value).toBe("production");
     const [audit] = await root<{ changes: unknown }[]>`SELECT changes FROM audit_log WHERE action = 'app_setting.update' AND entity_id = 'midtrans.environment' ORDER BY id DESC LIMIT 1`;
     expect(audit?.changes).toEqual({ value: { before: "sandbox", after: "production" } });
-    await as(() => setEnvironment(rt.sql, ownerId, "sandbox"));
+    await as(() => setEnvironment(rt.sql, "production", ownerId, "sandbox"));
+  });
+
+  it("the development copy is locked to the sandbox: no switch, no production key, whatever is stored", async () => {
+    const development: SettingsConfig = { ...settings, mode: "development" };
+    await expect(as(() => setEnvironment(rt.sql, "development", ownerId, "production"))).rejects.toThrow(/always uses the sandbox/);
+    await expect(as(() => setServerKey(rt.sql, development, "production", `Mid-server-${suffix()}${suffix()}`))).rejects.toThrow(/always uses the sandbox/);
+    await root`UPDATE app_settings SET value = '"production"' WHERE key = 'midtrans.environment'`;
+    try {
+      expect((await as(() => getMidtransSettings(rt.sql, "development"))).environment).toBe("sandbox");
+    } finally {
+      await root`UPDATE app_settings SET value = '"sandbox"' WHERE key = 'midtrans.environment'`;
+    }
   });
 
   describe("Owner D11: the per-method switch of the payment methods (Owner only, audited)", () => {
@@ -142,7 +154,7 @@ describe("write-only secrets (AC-A1/A2, plan M2.3)", () => {
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris", "gopay"], fees: { other_qris: qris, gopay } }));
       // gopay is switched OFF; the form still submits its row (with the fee it shows), and every other row blank (0 + 0 %).
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris"], fees: { other_qris: qris, gopay, shopeepay: none, kredivo: none } }));
-      const settings = await as(() => getMidtransSettings(rt.sql));
+      const settings = await as(() => getMidtransSettings(rt.sql, "production"));
       expect(settings.enabledMethods).toEqual(["other_qris"]);
       // gopay keeps its fee; the blank rows of methods nobody ticked and nobody priced stay "not configured" (never saved as 0: the report would call them free).
       expect(settings.fees).toEqual({ other_qris: qris, gopay });
@@ -151,16 +163,16 @@ describe("write-only secrets (AC-A1/A2, plan M2.3)", () => {
 
       // An unticked row that the Owner types a fee into is saved ...
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris"], fees: { other_qris: qris, gopay, kredivo: { flat_idr: 0, percent_bps: 230 } } }));
-      expect((await as(() => getMidtransSettings(rt.sql))).fees.kredivo).toEqual({ flat_idr: 0, percent_bps: 230 });
+      expect((await as(() => getMidtransSettings(rt.sql, "production"))).fees.kredivo).toEqual({ flat_idr: 0, percent_bps: 230 });
       // ... and an unticked row whose saved fee is changed (even to 0) takes the new value: the Owner's explicit entry wins.
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris"], fees: { other_qris: qris, gopay: none, kredivo: { flat_idr: 0, percent_bps: 230 } } }));
-      expect((await as(() => getMidtransSettings(rt.sql))).fees.gopay).toEqual(none);
+      expect((await as(() => getMidtransSettings(rt.sql, "production"))).fees.gopay).toEqual(none);
       // A caller that leaves a row out keeps what was saved for it.
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris"], fees: { other_qris: qris } }));
-      expect((await as(() => getMidtransSettings(rt.sql))).fees).toEqual({ other_qris: qris, gopay: none, kredivo: { flat_idr: 0, percent_bps: 230 } });
+      expect((await as(() => getMidtransSettings(rt.sql, "production"))).fees).toEqual({ other_qris: qris, gopay: none, kredivo: { flat_idr: 0, percent_bps: 230 } });
       // Switching a method on again with a new fee replaces the kept one.
       await as(() => updateMethodsAndFees(rt.sql, ownerId, { enabledMethods: ["other_qris", "gopay"], fees: { other_qris: qris, gopay: { flat_idr: 500, percent_bps: 100 } } }));
-      expect((await as(() => getMidtransSettings(rt.sql))).fees.gopay).toEqual({ flat_idr: 500, percent_bps: 100 });
+      expect((await as(() => getMidtransSettings(rt.sql, "production"))).fees.gopay).toEqual({ flat_idr: 500, percent_bps: 100 });
     });
 
     it("the seed moves only the untouched pre-D11 default, and never a list an admin saved", async () => {

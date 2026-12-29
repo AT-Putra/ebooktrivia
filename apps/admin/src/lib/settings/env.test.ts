@@ -41,6 +41,12 @@ describe("admin settings config (plan M2.3: the admin process holds public keys 
     expect(loadSettingsConfig({})).toEqual(NO_SETTINGS);
   });
 
+  it("is the development copy only when EBT_APP_MODE says so, and refuses a typo", () => {
+    expect(loadSettingsConfig({}).mode).toBe("production");
+    expect(loadSettingsConfig({ EBT_APP_MODE: "development" }).mode).toBe("development");
+    expect(() => loadSettingsConfig({ EBT_APP_MODE: "dev" })).toThrow(AdminConfigError);
+  });
+
   it("parses the data directory and the PDF cap (default and maximum 100 MiB)", () => {
     expect(loadSettingsConfig({}).pdfMaxBytes).toBe(DEFAULT_PDF_MAX_BYTES);
     expect(loadSettingsConfig({ ADMIN_PDF_MAX_BYTES: String(50 * 1024 * 1024) }).pdfMaxBytes).toBe(50 * 1024 * 1024);

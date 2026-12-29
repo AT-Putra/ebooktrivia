@@ -22,7 +22,7 @@
 //          beacons costs one Valkey call each, not a query); over it or with Valkey down the answer is an error the
 //          SDK ignores (no CORS headers: the origin was not looked up), and the checkout then simply carries no
 //          visit_id: a sale never depends on it.
-import { salesState } from "@ebooktrivia/core";
+import { type AppMode, salesState } from "@ebooktrivia/core";
 import { SDK_PATTERNS, type SdkLpConfig, type SdkVisitResponse } from "@ebooktrivia/core/sdk-contract";
 import { clientIp, throttleBucket } from "@ebooktrivia/edge";
 import { allowedAdnets, isSettingsUnavailable, landingPageHosts, loadCheckoutSettings, loadLandingPage, publishedLegal, sdkPageDetails } from "./checkout/data.ts";
@@ -120,16 +120,18 @@ export interface SdkRouteDeps {
   readonly valkey: Valkey;
   /** The base domain: the legal pages live on https://play.<domain>. */
   readonly domain: string;
+  /** Development mode is locked to the gateways' sandbox (core gatewayEnvironment). */
+  readonly mode: AppMode;
   readonly configCache: ConfigCache;
   /** Per-address budget of the config route (createTokenBuckets(CONFIG_BUCKET)). */
   readonly configLimit: TokenBuckets;
   readonly log: Logger;
 }
 
-async function loadConfig(sql: Sql, domain: string, lpKey: string): Promise<ConfigData | undefined> {
+async function loadConfig(sql: Sql, domain: string, mode: AppMode, lpKey: string): Promise<ConfigData | undefined> {
   const lp = await loadLandingPage(sql, lpKey);
   if (lp === undefined) return undefined;
-  const settings = await loadCheckoutSettings(sql);
+  const settings = await loadCheckoutSettings(sql, mode);
   const legal = await publishedLegal(sql, lp.programId);
   const details = await sdkPageDetails(sql, lp.id, lp.programId);
   const sales = salesState(
@@ -170,7 +172,7 @@ export async function handleConfig(deps: SdkRouteDeps, request: Request, lpKey: 
       deps.log("warn", "sdk.refused", { ...fields, reason: "rate_limited_ip" });
       return originRefused();
     }
-    const data = LP_KEY.test(lpKey) ? await deps.configCache(lpKey, () => loadConfig(deps.sql, deps.domain, lpKey)) : undefined;
+    const data = LP_KEY.test(lpKey) ? await deps.configCache(lpKey, () => loadConfig(deps.sql, deps.domain, deps.mode, lpKey)) : undefined;
     const origin = data === undefined ? null : allowedOrigin(request, originsOf(data.hosts));
     if (data === undefined || origin === null) {
       deps.log("warn", "sdk.refused", { ...fields, reason: "origin" });

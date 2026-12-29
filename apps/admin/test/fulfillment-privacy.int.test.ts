@@ -45,7 +45,7 @@ let staffId = "";
 
 beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "ebt-proof-"));
-  settings = { domain: "example.test", dataDir, lpDir: null, pdfMaxBytes: 1024 * 1024, uploadMaxOpenSessions: 3, uploadMaxStagedBytes: 64 * 1024 * 1024, sealer: null };
+  settings = { mode: "production", domain: "example.test", dataDir, lpDir: null, pdfMaxBytes: 1024 * 1024, uploadMaxOpenSessions: 3, uploadMaxStagedBytes: 64 * 1024 * 1024, sealer: null };
   rt = newRuntime(undefined, settings);
   ownerId = (await createTestAdmin(rt, "owner")).userId;
   staffId = (await createTestAdmin(rt, "staff")).userId;
