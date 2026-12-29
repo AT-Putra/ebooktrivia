@@ -389,14 +389,19 @@ expect "aof_enabled" "aof_enabled:1" "$(grep -o '^aof_enabled:[0-9]' <<<"$info")
 
 section "PostgreSQL"
 psql_q() { as_app podman exec -i -u postgres postgres psql -X -At -d postgres -c "$1" 2>&1; }
-expect "app logins and their one group" "ebt_admin=admin_rw
+# One login more while the development copy is installed (infra/devcopy/devcopy.sh), with the one right to call public.dev_export().
+devsync_group="" devsync_login=""
+if [[ -f $qdir/caddy.container.d/50-devcopy.conf ]]; then
+  devsync_group=$'\nebt_devsync=dev_export' devsync_login=$'\nebt_devsync|true|true|false'
+fi
+expect "app logins and their one group" "ebt_admin=admin_rw$devsync_group
 ebt_internal=internal_rw
 ebt_migrate=migrator
 ebt_public=public_rw
 ebt_worker=worker_rw" "$(psql_q "SELECT u.rolname || '=' || string_agg(g.rolname, ',' ORDER BY g.rolname)
   FROM pg_roles u JOIN pg_auth_members m ON m.member = u.oid JOIN pg_roles g ON g.oid = m.roleid
  WHERE u.rolname LIKE 'ebt\_%' GROUP BY u.rolname ORDER BY 1")"
-expect "app logins: login, inherit, not superuser (except ebt_migrate)" "ebt_admin|true|true|false
+expect "app logins: login, inherit, not superuser (except ebt_migrate)" "ebt_admin|true|true|false$devsync_login
 ebt_internal|true|true|false
 ebt_migrate|true|true|true
 ebt_public|true|true|false
@@ -410,6 +415,7 @@ ebooktrivia ebt_admin 10.89.51.13 scram-sha-256
 ebooktrivia ebt_worker 10.89.51.14 scram-sha-256
 ebooktrivia ebt_internal 10.89.51.15 scram-sha-256
 ebooktrivia ebt_migrate 10.89.51.16 scram-sha-256
+ebooktrivia ebt_devsync 10.89.51.17 scram-sha-256
 all all all reject" "$(psql_q "SELECT array_to_string(database, ',') || ' ' || array_to_string(user_name, ',') || ' ' || coalesce(address, '') || ' ' || auth_method
   FROM pg_hba_file_rules WHERE type = 'host' ORDER BY rule_number")"
 # Only a file path (POSTGRES_PASSWORD_FILE): no password in the container's configuration, which

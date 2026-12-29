@@ -22,10 +22,12 @@ LogDriver=journald
 Memory=128m
 ReadOnly=true
 NoNewPrivileges=true
+PodmanArgs=--oom-score-adj=500
 DropCapability=all
 StopTimeout=30
 
 [Service]
+CPUWeight=20
 Restart=always
 
 [Install]

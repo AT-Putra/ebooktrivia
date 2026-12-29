@@ -151,6 +151,38 @@ describe("the development copy follows production, one way", () => {
     expect(await dangling(dev)).toEqual([]);
   });
 
+  it("is not stopped by what someone edits in the development console: the copied content is put back", async () => {
+    const live = await liveProgram();
+    const sync = createDevSync(config, production, dev, log);
+    await sync.importOnce();
+    const shape = (db: postgres.Sql) => db`
+      SELECT s.position AS set, q.position, (SELECT count(*)::integer FROM question_options o WHERE o.question_id = q.id AND o.is_correct AND o.position = ${db === dev ? 1 : 2}) AS correct
+        FROM questions q JOIN trivia_sets s ON s.id = q.set_id WHERE s.program_id = ${live.programId} ORDER BY 1, 2`;
+    const [replaced, swapped, answered] = await dev<{ id: string; set_id: string }[]>`SELECT q.id, q.set_id FROM questions q JOIN trivia_sets s ON s.id = q.set_id WHERE s.program_id = ${live.programId} ORDER BY s.position, q.position`;
+    if (replaced === undefined || swapped === undefined || answered === undefined) throw new Error("no questions were copied");
+    // Another question in the place of the first, other options for the second, another correct answer for the third.
+    await dev`DELETE FROM questions WHERE id = ${replaced.id}`;
+    await dev`INSERT INTO questions (set_id, position, prompt, points, timer_seconds) VALUES (${replaced.set_id}, 1, 'edit', 10, 25)`;
+    await dev`DELETE FROM question_options WHERE question_id = ${swapped.id}`;
+    await dev`INSERT INTO question_options (question_id, position, label, is_correct) VALUES (${swapped.id}, 1, 'x', false), (${swapped.id}, 2, 'y', true)`;
+    await dev`UPDATE question_options SET is_correct = false WHERE question_id = ${answered.id}`;
+    await dev`UPDATE question_options SET is_correct = true WHERE question_id = ${answered.id} AND position = 2`;
+    // A legal page of the same version, and a program of the same name, before production has them.
+    const page = randomUUID();
+    await dev`INSERT INTO legal_pages (program_id, kind, version, title, body) VALUES (${live.programId}, 'terms', 77, 'draft here', 'x')`;
+    await production`INSERT INTO legal_pages (id, program_id, kind, version, title, body) VALUES (${page}, ${live.programId}, 'terms', 77, 'live', 'x')`;
+    await production`UPDATE legal_pages SET published_at = now() WHERE id = ${page}`;
+    const next = await createCatalog();
+    const slug = first(await production<{ slug: string }[]>`SELECT slug FROM programs WHERE id = ${next.programId}`).slug;
+    await dev`INSERT INTO programs (product_id, slug, name, sales_start_at, sales_end_at, grace_days) SELECT product_id, ${slug}, 'made here', sales_start_at, sales_end_at, grace_days FROM programs WHERE id = ${live.programId}`;
+
+    expect(await sync.importOnce()).toBe(true);
+    expect(await shape(dev)).toEqual(await shape(production));
+    expect(await dev`SELECT id, title FROM legal_pages WHERE program_id = ${live.programId} AND version = 77`).toEqual([{ id: page, title: "live" }]);
+    expect(await dev`SELECT id FROM programs WHERE slug = ${slug}`).toEqual([{ id: next.programId }]);
+    expect(await dangling(dev)).toEqual([]);
+  });
+
   it("gives the landing page a new key when the shared password changes, so an old one stops working", async () => {
     const live = await liveProgram();
     const sync = createDevSync(config, production, dev, log);
@@ -180,6 +212,10 @@ describe("it cannot write to production by mistake", () => {
     await writeFile(join(source, "versions", id, "1", "index.html"), "<html><head></head></html>");
     const target = join(dir, "no-tag-out");
     await expect(publishLanding(source, target, { id, version: 1 }, DOMAIN, "lp_abcdefgh12")).rejects.toThrow(/no SDK tag/);
+    // One tag redirected and one left over is not enough either.
+    const tag = (host: string, key: string): string => `<script src="https://api.${host}/sdk/v1.js" ${key} async></script>`;
+    await writeFile(join(source, "versions", id, "1", "index.html"), tag("live.example.test", 'data-lp="lp_12345678ab"') + tag("live.example.test", "data-lp='lp_12345678ab'"));
+    await expect(publishLanding(source, target, { id, version: 1 }, DOMAIN, "lp_abcdefgh12")).rejects.toThrow(/another API/);
     await expect(readFile(join(target, "current", "index.html"))).rejects.toThrow();
   });
 });
@@ -239,6 +275,9 @@ describe("production's WhatsApp numbers in the development copy", () => {
     expect(copied).toHaveLength(3);
     const asked = { checkExists: () => Promise.reject(new Error("WhatsApp was asked")) } as unknown as Parameters<typeof resolveContact>[1];
     for (const { phone } of copied) expect(await resolveContact(dev, asked, "any", phone)).toEqual({ kind: "no_whatsapp" });
+    // Run every few seconds: a repeat locks no row (a lock would leave its transaction id in xmax).
+    await enforceMessagingLimits(dev);
+    expect(await dev`SELECT DISTINCT xmax::text AS lock FROM wa_contacts WHERE phone = ANY (${copied.map((c) => c.phone)})`).toEqual([{ lock: "0" }]);
   });
 
   it("keeps a tester's message and deletes everyone else's, with its queue row", async () => {
@@ -248,10 +287,13 @@ describe("production's WhatsApp numbers in the development copy", () => {
     const mine = await store(tester.chatId);
     const buyer = await store("628119998887@c.us");
     const waiting = await store("628119998886@c.us");
+    const answered = await store("628119998885@c.us");
     await production`UPDATE waha_inbound SET processed_at = now() WHERE id IN (${mine.inboundId}, ${buyer.inboundId})`;
+    await production`UPDATE waha_inbound SET processed_at = now(), replied_at = now() WHERE id = ${answered.inboundId}`;
     await enforceMessagingLimits(production);
-    const left = await production<{ id: string }[]>`SELECT id FROM waha_inbound WHERE id IN (${mine.inboundId}, ${buyer.inboundId}, ${waiting.inboundId})`;
-    expect(left.map((r) => r.id).sort()).toEqual([mine.inboundId, waiting.inboundId].sort());
+    const left = await production<{ id: string }[]>`SELECT id FROM waha_inbound WHERE id IN (${mine.inboundId}, ${buyer.inboundId}, ${waiting.inboundId}, ${answered.inboundId})`;
+    // The answered one holds "one reply an hour" for that person.
+    expect(left.map((r) => r.id).sort()).toEqual([mine.inboundId, waiting.inboundId, answered.inboundId].sort());
     expect(await production`SELECT 1 FROM outbox WHERE id = ${buyer.outboxId}`).toHaveLength(0);
     expect(await production`SELECT 1 FROM outbox WHERE id = ${mine.outboxId}`).toHaveLength(1);
   });

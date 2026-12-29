@@ -24,7 +24,7 @@ export default async function DevelopmentPage() {
     <>
       <PageHeading
         title="Development mode"
-        description="This copy never touches production: payments are always sandbox, and the program, prizes and leaderboard are copied from production every minute. Changes to that copied content here are overwritten."
+        description="This copy never touches production: payments are always sandbox, and the program, prizes and leaderboard follow production within a minute. Changes to that copied content here last only until production changes."
       />
       <Card>
         <div className="flex flex-wrap items-center gap-2">

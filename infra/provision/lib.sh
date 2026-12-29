@@ -235,6 +235,19 @@ env_value() {
   awk -v k="$2" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { if (v != "") print v }' "$1"
 }
 
+# caddy_validates UNIT_FILE ENV_FILE...: the installed Caddyfile, with the sites next to it, as the Caddy of UNIT_FILE reads it. Says why not.
+caddy_validates() {
+  local image output file envs=()
+  image=$(sed -n 's/^Image=//p' "$1")
+  shift
+  for file in "$@"; do envs+=(--env-file "$file"); done
+  if ! output=$(as_app podman run --rm --network none "${envs[@]}" -v /etc/ebooktrivia/caddy:/etc/caddy:ro "$image" \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 </dev/null); then
+    tail -n 5 <<<"$output" >&2
+    return 1
+  fi
+}
+
 # put_env_file DEST TEMPLATE [DROPPED_KEY...]: see infra/provision/files/env/*.env for the rules. Reads ETC and APP of the script that sources this file.
 put_env_file() {
   local dest=$1 template=$2 rendered

@@ -29,7 +29,7 @@ export interface ValkeyConfig {
 
 export interface WorkerConfig {
   readonly nodeEnv: NodeEnv;
-  /** EBT_APP_MODE: the development copy is locked to the payment sandbox and to a small WhatsApp budget (core app-mode.ts). */
+  /** EBT_APP_MODE: the development copy is locked to the payment sandbox (core app-mode.ts); its WhatsApp budget is kept by dev-sync (dev-import.ts). */
   readonly mode: AppMode;
   readonly logLevel: LogLevel;
   readonly databaseUrl: string;

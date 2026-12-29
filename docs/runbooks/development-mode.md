@@ -17,7 +17,7 @@ postback. Payments are always sandbox, and nothing done there reaches production
 
 | Part | In the development copy |
 |---|---|
-| Program, set titles, pictures, prizes, dates, texts, landing page, leaderboard | copied from production every minute, one way; edits made here are overwritten |
+| Program, set titles, pictures, prizes, dates, texts, landing page, leaderboard | copied from production within a minute of a change there, one way; edits made here last until then |
 | Player names and numbers on the leaderboard | masked before they leave production |
 | Trivia questions | samples. The real questions and answers never leave production |
 | Payments | sandbox, locked in the code (`EBT_APP_MODE=development`, `packages/core/src/app-mode.ts`), whatever the settings say |
@@ -66,7 +66,7 @@ Then, once:
 
 ## Update, status, remove
 
-- New version: `git pull` in `/opt/ebooktrivia-dev`, then `devcopy.sh build` and `devcopy.sh install`. Try a release here before production gets it.
+- New version: `git pull` in `/opt/ebooktrivia-dev`, then `devcopy.sh build` (stops the copy) and `devcopy.sh install` (starts it). Try a release here before production gets it.
 - `devcopy.sh status`: what runs, and the isolation proof.
 - `devcopy.sh remove` takes it out of production completely (`--data` also deletes its data). Run it first if Caddy ever has trouble with these sites.
 - Logs: `sudo journalctl SYSLOG_IDENTIFIER=dev-sync` (or `dev-public`, `dev-worker`, `dev-admin`).

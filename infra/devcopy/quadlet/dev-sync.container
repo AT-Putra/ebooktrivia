@@ -2,7 +2,7 @@
 # on production's it logs in as ebt_devsync, which may do nothing but call public.dev_export(), from this address alone (pg_hba.conf).
 [Unit]
 Description=ebooktrivia development copy sync (production to development, read only)
-Wants=dev-postgres.service postgres.service
+Wants=dev-postgres.service
 After=dev-postgres.service postgres.service
 
 [Container]
@@ -22,10 +22,12 @@ LogDriver=journald
 Memory=192m
 ReadOnly=true
 NoNewPrivileges=true
+PodmanArgs=--oom-score-adj=500
 DropCapability=all
 StopTimeout=35
 
 [Service]
+CPUWeight=20
 Restart=always
 RestartSec=10
 TimeoutStopSec=45

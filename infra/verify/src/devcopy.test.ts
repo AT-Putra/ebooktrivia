@@ -49,6 +49,14 @@ describe("the development copy's units", () => {
     }
   });
 
+  it("come after production for the processors and before it for the out-of-memory killer", () => {
+    for (const [name, q] of containers) {
+      expect(q.get("Service", "CPUWeight"), name).toEqual(["20"]);
+      expect(q.get("Container", "PodmanArgs"), name).toEqual(["--oom-score-adj=500"]);
+    }
+    expect(of("dev-sync").get("Unit", "Wants")).toEqual(["dev-postgres.service"]);
+  });
+
   it("stay within about 2.3 GB of memory together, so production keeps its share", () => {
     const total = [...containers].filter(([name]) => name !== "dev-migrate").reduce((sum, [, q]) => sum + Number((q.get("Container", "Memory")[0] ?? "").replace("m", "")), 0);
     expect(total).toBeGreaterThan(1000);
@@ -79,7 +87,7 @@ describe("production's side", () => {
 
   it("the script restarts nothing of production but Caddy, after checking its configuration", () => {
     const script = code(read("devcopy.sh"));
-    // "$1" and "$unit" are only ever names of UNITS, which are all the copy's own.
+    // "$1" and "$unit" are only ever names of UNITS or of files in quadlet/, which are all the copy's own.
     const own = /^UNITS=\(([^)]*)\)$/m.exec(script)?.[1]?.split(" ") ?? [];
     expect(own.length > 0 && own.every((u) => u.startsWith("dev-"))).toBe(true);
     const touched = [...script.matchAll(/user_systemctl (?:restart|stop|start|disable) "?([^\s";]+)/g)].map((m) => m[1] ?? "");

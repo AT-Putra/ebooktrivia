@@ -9,9 +9,10 @@
 #
 # Settings: /etc/ebooktrivia/devcopy.env (root, 0600) with DEV_DOMAIN=<domain>, next to production's provision.env.
 #
-# What it changes of production, all undone by `remove`: a drop-in of caddy.container (three networks, the development sites) with one
-# restart of Caddy, and the PostgreSQL login ebt_devsync, which may do nothing but call public.dev_export(). Production's app containers
-# and database are never restarted.
+# What it changes of production, undone by `remove`: a drop-in of caddy.container (three networks, the development sites) with one restart
+# of Caddy, and the PostgreSQL login ebt_devsync, which may do nothing but call public.dev_export(). What stays after `remove` and does
+# nothing alone: that function and its role dev_export, the pg_hba.conf line of the login, and the Caddyfile's import line. Production's
+# app containers and database are never restarted.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -23,6 +24,7 @@ APP=$CFG_APP_USER
 MAIN=/etc/ebooktrivia
 ETC=$MAIN/devcopy
 UNITS=(dev-postgres dev-valkey dev-worker dev-public dev-admin dev-sync)
+BUILD_LIMITS=(--memory=3g --cpu-shares=128)
 
 DEV_DOMAIN=$(env_value "$MAIN/devcopy.env" DEV_DOMAIN)
 [[ $DEV_DOMAIN =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "$MAIN/devcopy.env must hold DEV_DOMAIN=<lowercase DNS name>"
@@ -31,18 +33,29 @@ DEV_DOMAIN=$(env_value "$MAIN/devcopy.env" DEV_DOMAIN)
 user_systemctl() { as_app systemctl --user "$@"; }
 prod_psql() { as_app podman exec -i -u postgres postgres psql -X -q -v ON_ERROR_STOP=1 -d ebooktrivia "$@"; }
 dev_psql() { as_app podman exec -i -u postgres dev-postgres psql -X -q -v ON_ERROR_STOP=1 -d ebooktrivia "$@"; }
+stop_units() {
+  local unit
+  for unit in "${UNITS[@]}"; do user_systemctl stop "$unit.service" 2>/dev/null || true; done
+}
 quadlet_dir() { printf '%s/.config/containers/systemd' "$(app_home)"; }
 
+# Next to live production: the copy itself is stopped for the time of the build (`install` starts it again), and the build gets a fixed
+# share of the memory and the last claim on the processors.
 build() {
-  local target stage
+  local target stage image old
   as_app test -r "$REPO/pnpm-lock.yaml" || die "$REPO is not readable by $APP"
+  stop_units
   for target in worker public admin admin-cli; do
-    as_app podman build --pull=missing -f "$REPO/infra/images/app/Containerfile" --target "$target" \
-      --build-arg "ADMIN_ORIGIN=https://admin.$DEV_DOMAIN" -t "localhost/ebooktrivia/$target:dev" "$REPO"
+    image=localhost/ebooktrivia/$target:dev
+    old=$(as_app podman image inspect --format '{{.Id}}' "$image" 2>/dev/null </dev/null || true)
+    as_app podman build --pull=missing "${BUILD_LIMITS[@]}" -f "$REPO/infra/images/app/Containerfile" --target "$target" \
+      --build-arg "ADMIN_ORIGIN=https://admin.$DEV_DOMAIN" -t "$image" "$REPO"
+    # By id, and only what no other tag or container uses: never a prune, which could take production's previous images.
+    if [[ -n $old && $old != "$(as_app podman image inspect --format '{{.Id}}' "$image" </dev/null)" ]]; then as_app podman image rm "$old" >/dev/null 2>&1 </dev/null || true; fi
   done
   ensure_dir /srv/sdk-dev 750 "$APP" "$APP"
   stage=$(as_app mktemp -d /srv/sdk-dev/.build.XXXXXX)
-  as_app podman build --pull=missing -f "$REPO/infra/images/app/Containerfile" --target sdk --output "type=local,dest=$stage" "$REPO"
+  as_app podman build --pull=missing "${BUILD_LIMITS[@]}" -f "$REPO/infra/images/app/Containerfile" --target sdk --output "type=local,dest=$stage" "$REPO"
   # Served with no-cache (dev.Caddyfile), so a file of the same version may be replaced here, unlike production's.
   # shellcheck disable=SC2016 # expands in the app user's shell
   app_sh 'chmod 0644 "$1"/* && for f in "$1"/*; do mv -f "$f" "/srv/sdk-dev/$(basename "$f")"; done && rmdir "$1"' "$stage"
@@ -162,10 +175,18 @@ production_reader() {
   if ! grep -qE '^host +ebooktrivia +ebt_devsync ' "$hba"; then
     local next
     next=$(sed '/^host .*ebt_migrate /a host    ebooktrivia  ebt_devsync   10.89.51.17/32   scram-sha-256' "$hba")
-    printf '%s\n' "$next" >"$hba"
+    # A half-written file would keep PostgreSQL from its next start: the copy goes back unless the new one is whole and valid.
+    cp -p "$hba" "$hba.before-devcopy"
+    if ! printf '%s\n' "$next" >"$hba" || [[ $(prod_psql -At -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL" </dev/null) != 0 ]]; then
+      cat "$hba.before-devcopy" >"$hba"
+      die "$hba could not be extended; it is as before and nothing was reloaded"
+    fi
+    rm -f "$hba.before-devcopy"
     changed "$hba: ebt_devsync from 10.89.51.17"
   fi
-  [[ $(prod_psql -At -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL" </dev/null) == 0 ]] || die "$hba has an error; nothing was reloaded"
+  # Provisioning replaces the file, and the running container keeps the one it was started with.
+  [[ $(prod_psql -At -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NULL AND 'ebt_devsync' = ANY (user_name)" </dev/null) == 1 ]] ||
+    die "production's PostgreSQL still reads its previous pg_hba.conf: restart postgres.service in a quiet hour, then run this again"
   prod_psql -c "SELECT pg_reload_conf()" >/dev/null </dev/null
   # The one function, from this checkout, so production needs no release for the development copy to follow it. One transaction, nothing else
   # changes; a later production migration creates the same role and function again.
@@ -210,6 +231,7 @@ start_and_wait() {
 install_all() {
   local image
   for image in worker public admin; do as_app podman image exists "localhost/ebooktrivia/$image:dev" || die "no $image:dev image: run '$0 build' first"; done
+  production_answers || die "production's play page does not answer; nothing was changed"
   config
   units
   production_reader
@@ -218,6 +240,9 @@ install_all() {
   user_systemctl start dev-migrate.service || die "the development migrations failed: journalctl SYSLOG_IDENTIFIER=dev-migrate"
   # The marker dev-sync demands before it writes; production never has this row (GL-61).
   dev_psql -c "INSERT INTO public.app_settings (key, value) VALUES ('deployment.environment', '\"development\"') ON CONFLICT (key) DO NOTHING" </dev/null
+  # Production's WhatsApp numbers: a number added in the console starts at the small budget, before dev-sync has looked at it once
+  # (DEV_NEW_CONTACT_CAP, apps/worker/src/dev-import.ts).
+  dev_psql -c "ALTER TABLE public.waha_sessions ALTER COLUMN new_contact_cap SET DEFAULT 5" </dev/null
   for unit in dev-valkey dev-worker dev-sync dev-public dev-admin; do start_and_wait "$unit"; done
   caddy_files
   if caddy_is_behind; then
@@ -227,10 +252,11 @@ install_all() {
       drop_caddy_files
       die "the Caddy configuration with the development sites does not validate; they were taken out again and Caddy was not touched"
     fi
-    if ! user_systemctl restart caddy.service; then
+    if ! user_systemctl restart caddy.service || ! production_answers; then
       drop_caddy_files
-      user_systemctl restart caddy.service || die "CADDY DOES NOT RUN, production is down: journalctl SYSLOG_IDENTIFIER=caddy"
-      die "Caddy did not start with the development sites; they were taken out again and it runs without them"
+      user_systemctl restart caddy.service || true
+      production_answers || die "PRODUCTION DOES NOT ANSWER, also without the development sites: journalctl SYSLOG_IDENTIFIER=caddy"
+      die "production did not answer with the development sites; they were taken out again and it answers without them: journalctl SYSLOG_IDENTIFIER=caddy"
     fi
     changed "caddy restarted with the development sites"
   else
@@ -240,23 +266,30 @@ install_all() {
   printf '\nThe development copy runs: https://landing.%s/ (set the shared password first: https://admin.%s/)\n' "$DEV_DOMAIN" "$DEV_DOMAIN"
 }
 
+# With the Caddy version production has installed, which this checkout may be ahead of.
 check_caddy() {
-  local image output
-  image=$(sed -n 's/^Image=//p' "$REPO/infra/quadlet/caddy.container")
-  if ! output=$(as_app podman run --rm --network none --env-file "$MAIN/caddy.env" --env-file "$ETC/caddy.env" -v "$MAIN/caddy:/etc/caddy:ro" \
-    "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 </dev/null); then
-    tail -n 5 <<<"$output" >&2
-    return 1
-  fi
+  caddy_validates "$(quadlet_dir)/caddy.container" "$MAIN/caddy.env" "$ETC/caddy.env" || return 1
   ok "Caddy configuration valid with the development sites"
+}
+
+# Production's own page, through the listeners of this host. systemd calls Caddy started before it has read its configuration, so "the
+# restart worked" is only true once this answers.
+production_answers() {
+  local try
+  for ((try = 0; try < 10; try++)); do
+    if [[ $(curl -sk -m 2 -o /dev/null -w '%{http_code}' --resolve "play.$CFG_DOMAIN:443:127.0.0.1" "https://play.$CFG_DOMAIN/login" || true) == 200 ]]; then return 0; fi
+    sleep 1
+  done
+  return 1
 }
 
 # From inside every development container, every login of production's PostgreSQL: the server must not even let it try a password. The one
 # exception is dev-sync as ebt_devsync, which then holds no right on any table.
 isolation() {
-  local container line failed=0 rights
+  local container line failed=0 admitted=0 rights
   for container in dev-public dev-admin dev-worker dev-sync; do
     while read -r line; do
+      if [[ "$container $line" == "dev-sync ebt_devsync ADMITTED" ]]; then admitted=1; fi
       if [[ $line == *ADMITTED && "$container $line" != "dev-sync ebt_devsync ADMITTED" ]]; then
         printf 'FAIL     %s reaches production: %s\n' "$container" "$line"
         failed=1
@@ -274,14 +307,23 @@ isolation() {
     failed=1
   fi
   ((failed == 0)) || die "the development copy is NOT isolated: run '$0 remove'"
+  ((admitted)) || die "production's PostgreSQL does not let dev-sync in: nothing is copied (journalctl SYSLOG_IDENTIFIER=dev-sync)"
 }
 
 remove_all() {
-  local file qdir unit
+  local file qdir kind unit
   qdir=$(quadlet_dir)
-  for unit in "${UNITS[@]}"; do user_systemctl stop "$unit.service" 2>/dev/null || true; done
+  stop_units
   drop_caddy_files
-  user_systemctl restart caddy.service
+  user_systemctl restart caddy.service || true
+  production_answers || die "PRODUCTION DOES NOT ANSWER after the removal of the development sites: journalctl SYSLOG_IDENTIFIER=caddy"
+  # The units that made the networks and volumes stay "active" otherwise, and a later install would not make them again.
+  for kind in network volume; do
+    for file in "$HERE"/quadlet/*."$kind"; do
+      unit=$(basename "$file" ".$kind")-$kind
+      user_systemctl stop "$unit.service" 2>/dev/null || true
+    done
+  done
   for file in "$HERE"/quadlet/*; do app_remove "$qdir/$(basename "$file")"; done
   user_systemctl daemon-reload
   prod_psql -c "DROP ROLE IF EXISTS ebt_devsync" </dev/null

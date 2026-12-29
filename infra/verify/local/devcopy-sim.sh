@@ -89,7 +89,8 @@ check() {
   expect "nobody gets in while no password is set" 503 "$(code -d 'password=whatever-it-is' https://play.dev.example.test/api/v1/dev/gate)"
 
   printf '\n### with the password\n'
-  local record
+  local record old_key
+  old_key=$(sql dev-postgres <<<"SELECT lp_key FROM landing_pages WHERE id = '$LP';" | tr -d '\r')
   record=$(app podman exec -w /app/apps/worker dev-worker node -e 'import("@ebooktrivia/core").then((c) => console.log(JSON.stringify(c.createDevAccess(process.argv[1]))))' "$PASSWORD" | tr -d '\r')
   sql dev-postgres <<<"INSERT INTO app_settings (key, value) VALUES ('dev.access_password', '$record') ON CONFLICT (key) DO UPDATE SET value = excluded.value;"
   expect "a wrong password is refused" 401 "$(code --data-urlencode 'password=not the password' https://play.dev.example.test/api/v1/dev/gate)"
@@ -100,9 +101,10 @@ check() {
   for _ in $(seq 1 80); do
     html=$(curl_client -b /tmp/jar https://landing.dev.example.test/ || true)
     key=$(sql dev-postgres <<<"SELECT lp_key FROM landing_pages WHERE id = '$LP';" | tr -d '\r')
-    [[ -n $key && $html == *"$key"* ]] && break
+    [[ -n $key && $key != "$old_key" && $html == *"$key"* ]] && break
     sleep 1
   done
+  if [[ -n $key && $key != "$old_key" ]]; then pass "a new password makes a new page key"; else fail "the page key did not change with the password"; fi
   if [[ $html == *"https://api.dev.example.test/sdk/v1.js\" data-lp=\"$key\""* && $html == *"release one"* ]]; then pass "the live landing page, calling the development API"; else fail "landing page: ${html:0:300}"; fi
   if [[ $html == *lp_vmsim0001* || $html == *//api.example.test* ]]; then fail "the page still names production"; else pass "nothing of production's address or key in it"; fi
   expect "play and order open too, one password for all" "307 404" "$(code -b /tmp/jar https://play.dev.example.test/) $(code -b /tmp/jar https://order.dev.example.test/abcdefghij0123456789)"
@@ -114,7 +116,7 @@ check() {
   sql dev-postgres <<<"UPDATE app_settings SET value = '\"production\"' WHERE key = 'midtrans.environment';"
   app systemctl --user restart dev-public.service
   config=$(curl_client -H 'Origin: https://landing.dev.example.test' "https://api.dev.example.test/api/v1/lp/$key/config")
-  if [[ $config == *'"midtrans_env":"sandbox"'* ]]; then pass "still sandbox after someone sets production in its database"; else fail "THE SANDBOX LOCK IS OPEN: $config"; fi
+  if [[ $config == *'"midtrans_env":"sandbox"'* ]]; then pass "still sandbox after someone sets production in its database"; else fail "no sandbox answer (the lock is open if it says production): $config"; fi
   expect "production's page key does not work here" 403 "$(code -H 'Origin: https://landing.dev.example.test' https://api.dev.example.test/api/v1/lp/lp_vmsim0001/config)"
   expect "the WAHA webhook is closed to other addresses" 404 "$(code -d '{}' https://api.dev.example.test/api/v1/webhooks/waha)"
 
@@ -146,6 +148,9 @@ case ${1:-all} in
   all)
     install
     check
+    remove
+    # Again on the same machine: nothing of the first time may be in the way.
+    install
     remove
     ;;
   *)

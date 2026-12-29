@@ -27,8 +27,8 @@ export interface DevGateDeps {
 }
 
 export const GATE_PATH = "/api/v1/dev/gate";
-/** Wrong or right, each try costs one scrypt: few per address, and a ceiling over all of them. */
-export const GATE_LIMITS = { perIp: 10, global: 100, windowMs: 10 * 60_000 } as const;
+/** Wrong or right, each try costs one scrypt. Per address enough for a room of testers behind one connection, and a ceiling over all of them. */
+export const GATE_LIMITS = { perIp: 30, global: 300, windowMs: 10 * 60_000 } as const;
 
 async function storedPassword(sql: Sql): Promise<DevAccessRecord | null> {
   const [row] = await sql<{ value: unknown }[]>`SELECT value FROM public.app_settings WHERE key = ${DEV_ACCESS_SETTING}`;

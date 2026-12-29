@@ -93,6 +93,7 @@ export const DEV_NEW_CONTACT_CAP = 5;
  *      the login page can never message a real person who happens to own it;
  *   3. both apps get every message written to those numbers: one whose sender never bought HERE is a real buyer's or a stranger's, and is
  *      deleted once the worker is done with it (it answers nobody without an order), or after ten minutes in any case.
+ * An answered message stays for an hour: it is what holds the replies to one person down to one an hour (delivery/inbound.ts).
  * Run every few seconds (dev-sync.ts). Returns how many messages it deleted.
  */
 export async function enforceMessagingLimits(db: postgres.Sql | Tx): Promise<number> {
@@ -100,12 +101,15 @@ export async function enforceMessagingLimits(db: postgres.Sql | Tx): Promise<num
   await db`
     INSERT INTO public.wa_contacts (phone, number_exists, checked_at)
     SELECT p.phone, false, '2100-01-01' FROM public.players p WHERE p.phone IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.orders o WHERE o.player_id = p.id)
+       -- Only what is missing: this runs every few seconds, and ON CONFLICT locks every row it meets.
+       AND NOT EXISTS (SELECT 1 FROM public.wa_contacts c WHERE c.phone = p.phone AND NOT c.number_exists AND c.checked_at = '2100-01-01')
     ON CONFLICT (phone) DO UPDATE SET number_exists = false, chat_id = NULL, lid = NULL, lid_checked_at = NULL, checked_at = excluded.checked_at
       WHERE wa_contacts.number_exists OR wa_contacts.checked_at <> excluded.checked_at`;
   const gone = await db`
     WITH stranger AS (
       DELETE FROM public.waha_inbound i
        WHERE (i.processed_at IS NOT NULL OR i.received_at < now() - interval '10 minutes')
+         AND (i.replied_at IS NULL OR i.replied_at < now() - interval '1 hour')
          AND NOT EXISTS (SELECT 1 FROM public.orders o WHERE i.from_jid = substr(o.buyer_phone, 2) || '@c.us')
          AND NOT EXISTS (SELECT 1 FROM public.wa_contacts c JOIN public.orders o ON o.buyer_phone = c.phone WHERE c.lid = i.from_jid)
       RETURNING i.id)
@@ -135,6 +139,11 @@ export interface ImportOptions {
 export async function importDevExport(sql: postgres.Sql, dump: DevExport, options: ImportOptions): Promise<void> {
   await withoutGuards(sql, async (tx) => {
     const doc = tx`${JSON.stringify(dump)}::text::jsonb`;
+    // Whatever the development console made in the place of a copied row (same slug, same version, same position) makes way for it, or one
+    // console edit would stop every later import.
+    await tx`
+      UPDATE public.programs p SET slug = p.slug || '-dev-' || left(p.id::text, 8)
+       WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(${doc} -> 'programs') r WHERE r ->> 'slug' = p.slug AND (r ->> 'id')::uuid <> p.id)`;
 
     await tx`
       INSERT INTO public.uploads (id, kind, storage_path, content_type, size_bytes, sha256)
@@ -165,6 +174,22 @@ export async function importDevExport(sql: postgres.Sql, dump: DevExport, option
       ON CONFLICT (id) DO UPDATE SET program_id = excluded.program_id, position = excluded.position, title = excluded.title, thumbnail_upload_id = excluded.thumbnail_upload_id, updated_at = now()`;
     const goneSets = ids(await tx<{ id: string }[]>`SELECT id FROM public.trivia_sets WHERE program_id IN (${programIds}) AND position > 1000000`);
 
+    // A question that production no longer has, or that someone changed in the development console (moved, replaced, other options), goes
+    // first: its place in the set is needed. The ids are made of the place, so an untouched one is recognised and keeps its answers.
+    const goneQuestions = ids(await tx<{ id: string }[]>`
+      SELECT q.id FROM public.questions q JOIN public.trivia_sets s ON s.id = q.set_id
+       WHERE s.program_id IN (${programIds})
+         AND (q.id <> md5('ebooktrivia/dev-question|' || q.set_id || '|' || q.position)::uuid
+              OR EXISTS (SELECT 1 FROM public.question_options o WHERE o.question_id = q.id
+                          AND (o.is_correct <> (o.position = 1) OR o.id <> md5('ebooktrivia/dev-option|' || q.set_id || '|' || q.position || '|' || o.position)::uuid))
+              OR NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(${doc} -> 'questions') AS r(set_id uuid, position integer) WHERE r.set_id = q.set_id AND r.position = q.position))`);
+    await deleteAttempts(tx, ids(await tx<{ id: string }[]>`
+      SELECT a.id FROM public.set_attempts a WHERE a.set_id = ANY (${goneSets}::uuid[])
+          OR EXISTS (SELECT 1 FROM public.attempt_questions q WHERE q.attempt_id = a.id AND q.question_id = ANY (${goneQuestions}::uuid[]))`));
+    await tx`DELETE FROM public.question_options WHERE question_id = ANY (${goneQuestions}::uuid[])`;
+    await tx`DELETE FROM public.questions WHERE id = ANY (${goneQuestions}::uuid[])`;
+    await tx`DELETE FROM public.trivia_sets WHERE id = ANY (${goneSets}::uuid[])`;
+
     // Sample questions, one per real one, with its points and timer (the copied scores are made of them). Fixed ids, so a repeat changes nothing.
     const samples = JSON.stringify(SAMPLES.map(([prompt, options]) => ({ prompt, options })));
     await tx`
@@ -180,16 +205,6 @@ export async function importDevExport(sql: postgres.Sql, dump: DevExport, option
         FROM jsonb_to_recordset(${doc} -> 'questions') AS r(set_id uuid, position integer)
        CROSS JOIN LATERAL jsonb_array_elements_text(${samples}::text::jsonb -> ((r.position - 1) % ${SAMPLES.length}::integer) -> 'options') WITH ORDINALITY AS o(label, n)
       ON CONFLICT (id) DO UPDATE SET label = excluded.label`;
-    const goneQuestions = ids(await tx<{ id: string }[]>`
-      SELECT q.id FROM public.questions q JOIN public.trivia_sets s ON s.id = q.set_id
-       WHERE s.program_id IN (${programIds})
-         AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(${doc} -> 'questions') AS r(set_id uuid, position integer) WHERE r.set_id = q.set_id AND r.position = q.position)`);
-    await deleteAttempts(tx, ids(await tx<{ id: string }[]>`
-      SELECT a.id FROM public.set_attempts a WHERE a.set_id = ANY (${goneSets}::uuid[])
-          OR EXISTS (SELECT 1 FROM public.attempt_questions q WHERE q.attempt_id = a.id AND q.question_id = ANY (${goneQuestions}::uuid[]))`));
-    await tx`DELETE FROM public.question_options WHERE question_id = ANY (${goneQuestions}::uuid[])`;
-    await tx`DELETE FROM public.questions WHERE id = ANY (${goneQuestions}::uuid[])`;
-    await tx`DELETE FROM public.trivia_sets WHERE id = ANY (${goneSets}::uuid[])`;
 
     await tx`
       INSERT INTO public.prize_tiers (id, program_id, rank_from, rank_to, name, description, image_upload_id, value_idr)
@@ -200,6 +215,10 @@ export async function importDevExport(sql: postgres.Sql, dump: DevExport, option
     await tx`
       DELETE FROM public.prize_tiers t WHERE t.program_id IN (${programIds}) AND NOT EXISTS (SELECT 1 FROM public.winners w WHERE w.prize_tier_id = t.id)
          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${doc} -> 'prize_tiers') r WHERE (r ->> 'id')::uuid = t.id)`;
+    const ownPages = tx`
+      SELECT g.id FROM public.legal_pages g WHERE g.program_id IN (${programIds}) AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${doc} -> 'legal_pages') r WHERE (r ->> 'id')::uuid = g.id)`;
+    await tx`DELETE FROM public.consents WHERE legal_page_id IN (${ownPages})`;
+    await tx`DELETE FROM public.legal_pages WHERE id IN (${ownPages})`;
     await tx`
       INSERT INTO public.legal_pages (id, program_id, kind, version, title, body, published_at)
       SELECT id, program_id, kind, version, title, body, published_at

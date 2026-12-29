@@ -78,6 +78,8 @@ export async function assertDevelopmentTarget(source: postgres.Sql, target: post
   if ((await serverId(source)) === (await serverId(target))) throw new ConfigError("DEV_SYNC_SOURCE_URL and DEV_SYNC_TARGET_URL are the same PostgreSQL server: nothing was written");
 }
 
+/** Any address of an ebooktrivia API: the SDK's files and the checkout calls. */
+const API_ADDRESS = /https?:\/\/(api\.[a-z0-9.-]+)\/(?:sdk|api)\/v1/gi;
 const SDK_TAG = /https:\/\/api\.[a-z0-9.-]+(\/sdk\/v1\.js"\s+data-lp=")lp_[0-9A-Za-z]{8,40}"/g;
 
 /** The live page's files with the SDK tag pointing at the development API; swapped in as a whole. */
@@ -95,9 +97,10 @@ export async function publishLanding(source: string, target: string, page: { rea
       tags++;
       return `https://api.${domain}${middle}${lpKey}"`;
     });
+    // A page still calling production's API would create real orders: never publish it.
+    if ([...html.matchAll(API_ADDRESS)].some((m) => m[1]?.toLowerCase() !== `api.${domain}`)) throw new Error("the landing page still calls another API after the redirect; it was not published");
     await writeFile(path, html);
   }
-  // A page still calling production's API would create real orders: never publish it.
   if (tags === 0) throw new Error("the landing page has no SDK tag to redirect; it was not published");
   await rename(join(target, "current"), old).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

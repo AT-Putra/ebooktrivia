@@ -5,7 +5,8 @@
 -- other function, nothing that writes (the function is STABLE, which PostgreSQL enforces: no INSERT, UPDATE or DELETE inside).
 --
 -- What leaves is decided HERE, not by the reader:
---   - players only as the public leaderboard shows them: mask_name and mask_phone_tail, under an id that is a hash of the player's;
+--   - players only in the masked form of the public leaderboard: mask_name and mask_phone_tail, under an id that is a hash of the player's.
+--     Every eligible one, also below the places the page shows, because a tester's own rank counts them;
 --   - of questions only the position, points and timer (scores need them). NEVER the text, the options or the correct answer: the
 --     contest is live and has prizes;
 --   - no order, buyer, e-mail, secret, pixel id, adnet, landing-page key or domain, no draft program and no unpublished legal page.

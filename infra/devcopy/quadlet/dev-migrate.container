@@ -16,9 +16,11 @@ LogDriver=journald
 Memory=256m
 ReadOnly=true
 NoNewPrivileges=true
+PodmanArgs=--oom-score-adj=500
 DropCapability=all
 
 [Service]
+CPUWeight=20
 Type=oneshot
 RemainAfterExit=no
 TimeoutStartSec=600
