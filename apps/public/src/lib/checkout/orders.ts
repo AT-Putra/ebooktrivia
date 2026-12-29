@@ -1,4 +1,5 @@
-// The order side of a checkout (US-020; plan M6.2), as public_rw. The Snap call is made by the caller
+// The order side of a checkout (US-020; plan M6.2), as public_rw. "Snap" is the payment page of the landing page's
+// gateway, Midtrans Snap or a Duitku invoice (gateways.ts); the names are the first one's. The call is made by the caller
 // between these transactions, OUTSIDE any transaction (plan §2 "explicit exception").
 //
 //   tx1 openOrder   READ COMMITTED. Takes pg_advisory_xact_lock(phone + landing page), then reads the
@@ -39,6 +40,7 @@ import {
   newOrderCode,
   newPublicId,
   type OpenOrder,
+  type PaymentGateway,
   snapExpiry,
 } from "@ebooktrivia/core";
 import { sqlState } from "@ebooktrivia/db/sql-state";
@@ -101,10 +103,10 @@ async function recordConsents(tx: Tx, orderId: string, o: OpenOrderInput): Promi
   }
 }
 
-async function insertAttempt(tx: Tx, order: OrderRef, n: number): Promise<void> {
+async function insertAttempt(tx: Tx, order: OrderRef, n: number, gateway: PaymentGateway): Promise<void> {
   await tx`
-    INSERT INTO public.midtrans_attempts (order_id, n, midtrans_order_id, status)
-    VALUES (${order.id}, ${n}, ${midtransOrderId(order.publicId, n)}, 'requested')`;
+    INSERT INTO public.midtrans_attempts (order_id, n, midtrans_order_id, gateway, status)
+    VALUES (${order.id}, ${n}, ${midtransOrderId(order.publicId, n)}, ${gateway}, 'requested')`;
 }
 
 const refOf = (row: { id: string; public_id: string; event_id: string; amount_idr: string }): OrderRef => ({
@@ -162,7 +164,7 @@ async function openOrderTx(tx: Tx, o: OpenOrderInput): Promise<OpenResult> {
           UPDATE public.orders SET status = 'pending', snap_attempt_count = ${decision.n}, snap_redirect_url = NULL, snap_expires_at = NULL, updated_at = now()
            WHERE id = ${order.id} AND snap_attempt_count = ${decision.n - 1} AND snap_redirect_url IS NULL`;
         if (moved.count !== 1) throw new Error("the reused order changed under its row lock");
-        await insertAttempt(tx, order, decision.n);
+        await insertAttempt(tx, order, decision.n, lp.gateway);
         await recordConsents(tx, order.id, o);
         return { kind: "snap", order, n: decision.n, expiryMinutes: expiry.minutes, snapExpiresAt: expiry.expiresAt, reused: true };
       }
@@ -211,7 +213,7 @@ async function openOrderTx(tx: Tx, o: OpenOrderInput): Promise<OpenResult> {
   if (inserted === undefined) throw new Error("order insert returned no row");
   const order = refOf(inserted);
   await recordConsents(tx, order.id, o);
-  await insertAttempt(tx, order, 1);
+  await insertAttempt(tx, order, 1, lp.gateway);
   return { kind: "snap", order, n: 1, expiryMinutes: expiry.minutes, snapExpiresAt: expiry.expiresAt, reused: false };
 }
 

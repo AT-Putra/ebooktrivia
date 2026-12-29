@@ -676,7 +676,7 @@ describe("criterion 3: Snap and MO", () => {
     });
     expect(deps.stub.calls).toHaveLength(0);
     expect(await ordersOf(shop)).toHaveLength(0);
-    expect(deps.logs.lines.some((l) => l.includes('"reason":"midtrans_key_unavailable"'))).toBe(true);
+    expect(deps.logs.lines.some((l) => l.includes('"reason":"gateway_key_unavailable"'))).toBe(true);
   });
 });
 

@@ -64,7 +64,7 @@
 // only (paid_effects_guard). Replays and races therefore cannot double anything, even past this code.
 // FOLLOW-UP US-024 / US-025 (binding): the delivery and conversion consumers check at claim time that
 // orders.status = 'paid', so nothing goes out for an order refunded or in review meanwhile.
-import { confirmSettlement, getTransactionStatus, type MidtransConfig, MidtransError, type MidtransStatus } from "@ebooktrivia/adapters";
+import { confirmSettlement, type DuitkuConfig, GatewayError, getDuitkuStatus, getTransactionStatus, type MidtransConfig, type MidtransStatus } from "@ebooktrivia/adapters";
 import {
   attemptContext,
   decidePayment,
@@ -78,6 +78,7 @@ import {
   type OrderEvent,
   type OrderStatus,
   type PaymentAlert,
+  type PaymentGateway,
   requeryOverdue,
   type SettlementVerdict,
   winnerFlagReason,
@@ -114,6 +115,35 @@ export async function requeryInstant(sql: postgres.Sql, clock?: () => Date): Pro
 
 /** The deployment's Midtrans access: the server key (opened with the payment private key) and the HTTP port. */
 export type MidtransSource = (sql: postgres.Sql) => Promise<MidtransConfig>;
+export type DuitkuSource = (sql: postgres.Sql) => Promise<DuitkuConfig>;
+
+/** How the payment gateways are reached; Duitku is absent where only Midtrans is used (some tests). */
+export interface GatewayAccess {
+  readonly midtrans: MidtransSource;
+  readonly duitku?: DuitkuSource | undefined;
+}
+
+/** The authoritative status of an attempt, by the order id sent to its gateway; undefined when the gateway does not know it. */
+export type AskStatus = (orderId: string) => Promise<MidtransStatus | undefined>;
+
+/** Opens the gateway an attempt was made at. Each gateway's key is read once per call of this function: one notification or one run. */
+export function gatewayStatuses(access: GatewayAccess, sql: postgres.Sql): (gateway: PaymentGateway) => Promise<AskStatus> {
+  const opened = new Map<PaymentGateway, Promise<AskStatus>>();
+  const open = async (gateway: PaymentGateway): Promise<AskStatus> => {
+    if (gateway === "midtrans") {
+      const config = await access.midtrans(sql);
+      return (id) => getTransactionStatus(config, id);
+    }
+    if (access.duitku === undefined) throw new Error("this worker has no access to Duitku");
+    const config = await access.duitku(sql);
+    return (id) => getDuitkuStatus(config, id);
+  };
+  return (gateway) => {
+    const known = opened.get(gateway) ?? open(gateway);
+    opened.set(gateway, known);
+    return known;
+  };
+}
 
 export interface PaymentOptions {
   /** AC-D8: the proactive WhatsApp send waits this long after PAID while the admin setting delivery.wa_delay_seconds is missing (WORKER_WA_DELAY_MS). */
@@ -154,12 +184,12 @@ interface OrderRow {
 }
 
 const ALERT_MESSAGES: Readonly<Record<PaymentAlert["kind"], string>> = {
-  payment_settlement_review: "a Midtrans settlement does not match its order (amount, currency, status code or fraud status): the order is NOT paid; review it",
-  payment_double_settlement: "a second Midtrans attempt of a paid order settled: possible double charge, refund one of them",
+  payment_settlement_review: "a settlement at the payment gateway does not match its order (amount, currency, status code or fraud status): the order is NOT paid; review it",
+  payment_double_settlement: "a second payment attempt of a paid order settled: possible double charge, refund one of them",
   payment_review: "a payment moved its order to review (partial refund or chargeback, challenge, or cancel): eligibility is suspended until the Owner decides",
   payment_paid_reversed:
-    "Midtrans reversed a payment we counted (deny, cancel, expire or failure of a paid order): the order is in review, the buyer's eligibility is suspended and their login links are revoked; the ebook already sent is NOT recalled; decide: refund, or restore if Midtrans settles it again",
-  payment_anomaly: "a re-queried Midtrans status does not fit the order's state; nothing changed",
+    "the payment gateway reversed a payment we counted (deny, cancel, expire or failure of a paid order): the order is in review, the buyer's eligibility is suspended and their login links are revoked; the ebook already sent is NOT recalled; decide: refund, or restore if the gateway settles it again",
+  payment_anomaly: "a re-queried payment status does not fit the order's state; nothing changed",
 };
 
 /** An IDR bigint read as text, as a safe integer. */
@@ -231,7 +261,7 @@ async function reversalEffects(tx: postgres.TransactionSql, order: OrderRow, to:
   if (to === "refunded") await tx`SELECT public.order_reversal_rows(${order.id}, ${now})`;
 }
 
-/** The payments ledger (M10 reports): one row per Midtrans transaction, its latest re-queried status. */
+/** The payments ledger (M10 reports): one row per gateway transaction, its latest re-queried status and, when the gateway says it, its fee. */
 async function recordPayment(tx: postgres.TransactionSql, order: OrderRow, attempt: AttemptRef, status: MidtransStatus): Promise<void> {
   const gross = /^(\d{1,15})\.00$/.exec(status.grossAmount)?.[1];
   // A transaction without an id, or of an amount or currency an IDR row cannot hold, is alerted on by
@@ -251,12 +281,12 @@ async function recordPayment(tx: postgres.TransactionSql, order: OrderRow, attem
   // fraud status is not settled.
   const settled = isSettledStatus(status.transactionStatus, status.fraudStatus ?? null) ? order.now : null;
   await tx`
-    INSERT INTO public.payments (order_id, midtrans_attempt_id, gateway_txn_id, payment_type, transaction_status, fraud_status, gross_amount_idr, currency, settled_at, raw, updated_at)
+    INSERT INTO public.payments (order_id, midtrans_attempt_id, gateway_txn_id, payment_type, transaction_status, fraud_status, gross_amount_idr, currency, fee_idr, settled_at, raw, updated_at)
     VALUES (${order.id}, ${attempt.id}, ${status.transactionId.slice(0, 128)}, ${status.paymentType ?? null}, ${status.transactionStatus.slice(0, 64)}, ${status.fraudStatus ?? null},
-            ${gross}::bigint, 'IDR', ${settled}, ${JSON.stringify(raw)}::text::jsonb, ${order.now})
+            ${gross}::bigint, 'IDR', ${status.feeIdr ?? null}, ${settled}, ${JSON.stringify(raw)}::text::jsonb, ${order.now})
     ON CONFLICT (gateway_txn_id) DO UPDATE
        SET transaction_status = EXCLUDED.transaction_status, fraud_status = EXCLUDED.fraud_status,
-           payment_type = coalesce(EXCLUDED.payment_type, payments.payment_type), settled_at = coalesce(payments.settled_at, EXCLUDED.settled_at),
+           payment_type = coalesce(EXCLUDED.payment_type, payments.payment_type), fee_idr = coalesce(EXCLUDED.fee_idr, payments.fee_idr), settled_at = coalesce(payments.settled_at, EXCLUDED.settled_at),
            raw = EXCLUDED.raw, updated_at = EXCLUDED.updated_at
      WHERE payments.order_id = EXCLUDED.order_id`;
 }
@@ -359,7 +389,7 @@ export async function applyRequery(tx: postgres.TransactionSql, attempt: Attempt
       kind: "payment_chargeback",
       severity: "critical",
       dedupeKey: `payment_chargeback:${order.id}:${String(attempt.n)}:${decision.event}`,
-      message: "a Midtrans payment was charged back: check the order, the buyer and any prize",
+      message: "a payment was charged back: check the order, the buyer and any prize",
       payload,
     });
   }
@@ -392,9 +422,8 @@ export async function applyRequery(tx: postgres.TransactionSql, attempt: Attempt
 // ---------------------------------------------------------------------------------------------
 // The notification consumer
 
-export interface PaymentDeps {
+export interface PaymentDeps extends GatewayAccess {
   readonly sql: postgres.Sql;
-  readonly midtrans: MidtransSource;
   readonly log: Logger;
   readonly waDelayMs: number;
   /** The clock stamped on a re-query (taken BEFORE it is sent) and used for the age of a notification; default: the DATABASE clock for the stamp (requeryInstant), the system clock for the age. */
@@ -408,10 +437,11 @@ interface InboxRow {
   attempt_id: string | null;
   order_id: string | null;
   n: number | null;
+  gateway: PaymentGateway | null;
 }
 
 /** A failure that is not transient: the server key is refused, or the answer's signature is wrong. */
-const misconfigured = (error: unknown): boolean => error instanceof MidtransError && (error.code === "unauthorized" || error.code === "bad_signature");
+const misconfigured = (error: unknown): boolean => error instanceof GatewayError && (error.code === "unauthorized" || error.code === "bad_signature");
 
 export function createPaymentNotificationConsumer(deps: PaymentDeps): OutboxConsumer {
   const { sql } = deps;
@@ -424,21 +454,21 @@ export function createPaymentNotificationConsumer(deps: PaymentDeps): OutboxCons
       const inboxId = (row.payload as { inbox_id?: unknown } | null)?.inbox_id;
       if (!isUuid(inboxId)) throw new Error("payment.notification payload has no inbox id");
       const [note] = await sql<InboxRow[]>`
-        SELECT n.midtrans_order_id, n.transaction_status, n.received_at, a.id AS attempt_id, a.order_id, a.n
+        SELECT n.midtrans_order_id, n.transaction_status, n.received_at, a.id AS attempt_id, a.order_id, a.n, a.gateway
           FROM public.payment_notifications n
           LEFT JOIN public.midtrans_attempts a ON a.midtrans_order_id = n.midtrans_order_id
          WHERE n.id = ${inboxId}`;
       if (note === undefined) throw new Error("payment notification row not found");
       const processed = (tx: postgres.TransactionSql) => tx`UPDATE public.payment_notifications SET processed_at = now() WHERE id = ${inboxId} AND processed_at IS NULL`;
-      if (note.attempt_id === null || note.order_id === null || note.n === null) {
+      if (note.attempt_id === null || note.order_id === null || note.n === null || note.gateway === null) {
         // Signed by Midtrans, but for no attempt of ours (no order is ever created without its attempt row).
-        deps.log.warn({ inboxId }, "payment notification for an unknown Midtrans order id; dropped");
+        deps.log.warn({ inboxId }, "payment notification for an unknown order id; dropped");
         return async (tx) => {
           await raiseAlertIn(tx, {
             kind: "payment_unknown_order",
             severity: "warning",
             dedupeKey: "payment_unknown_order",
-            message: "a signed Midtrans notification names an order id we never created; nothing was changed",
+            message: "a signed payment notification names an order id we never created; nothing was changed",
             payload: { inbox_id: inboxId },
           });
           await processed(tx);
@@ -449,21 +479,21 @@ export function createPaymentNotificationConsumer(deps: PaymentDeps): OutboxCons
       const requeriedAt = await requeryInstant(sql, deps.clock);
       let status: MidtransStatus | undefined;
       try {
-        status = await getTransactionStatus(await deps.midtrans(sql), attempt.midtransOrderId);
+        status = await (await gatewayStatuses(deps, sql)(note.gateway))(attempt.midtransOrderId);
       } catch (error) {
-        const code = error instanceof MidtransError ? error.code : "error";
+        const code = error instanceof GatewayError ? error.code : "error";
         await failed(code, error);
-        throw new Error(`Midtrans status re-query failed (${code})`, { cause: error });
+        throw new Error(`payment status re-query failed (${code})`, { cause: error });
       }
       if (status === undefined) {
         // A signed notification proves the transaction exists: a 404 is a lag on Midtrans' side. Retry.
         await failed("not_found", undefined);
-        throw new Error("Midtrans status re-query found no transaction yet");
+        throw new Error("payment status re-query found no transaction yet");
       }
       if (status.transactionStatus === "pending" && MONEY_LABELS.includes(note.transaction_status)) {
         // Code review m2: the label names money moving, the status API does not show it yet. Retry.
         await failed("lagging", undefined);
-        throw new Error(`Midtrans status re-query still pending for a ${note.transaction_status} notification`);
+        throw new Error(`payment status re-query still pending for a ${note.transaction_status} notification`);
       }
       const answered = status;
       return async (tx) => {
@@ -483,14 +513,14 @@ async function requeryFailed(
   failure: { readonly orderId: string; readonly attempt: number; readonly receivedAt: Date; readonly now: Date; readonly code: string; readonly error: unknown },
 ): Promise<void> {
   const { code } = failure;
-  deps.log.warn({ orderId: failure.orderId, attempt: failure.attempt, code, err: failure.error }, "Midtrans status re-query failed; retried with backoff");
+  deps.log.warn({ orderId: failure.orderId, attempt: failure.attempt, code, err: failure.error }, "payment status re-query failed; retried with backoff");
   try {
-    if (misconfigured(failure.error) || (failure.error !== undefined && !(failure.error instanceof MidtransError))) {
+    if (misconfigured(failure.error) || (failure.error !== undefined && !(failure.error instanceof GatewayError))) {
       await raiseAlert(deps.sql, {
         kind: "payment_requery_misconfigured",
         severity: "critical",
         dedupeKey: "payment_requery_misconfigured",
-        message: "the worker cannot re-query Midtrans (server key missing or refused, or an answer that does not verify): payments are not confirmed",
+        message: "the worker cannot ask the payment gateway for a status (key missing or refused, or an answer that does not verify): payments are not confirmed",
         payload: { code },
       });
     }
@@ -500,7 +530,7 @@ async function requeryFailed(
         kind: "payment_requery_failed",
         severity: "critical",
         dedupeKey: `payment_requery_failed:${failure.orderId}`,
-        message: "a Midtrans notification could not be re-queried for 24 hours: its order is not updated; check Midtrans and the reconciliation",
+        message: "a payment notification could not be re-queried for 24 hours: its order is not updated; check the gateway and the reconciliation",
         payload: { order_id: failure.orderId, attempt: failure.attempt, code },
       });
     }

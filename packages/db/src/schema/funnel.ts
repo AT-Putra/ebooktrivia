@@ -46,6 +46,7 @@ export const landingPages = pgTable(
     programId: uuid("program_id")
       .notNull()
       .references(() => programs.id, { onDelete: "restrict" }),
+    /** Which payment gateway new orders of this page use first. */
     gateway: text("gateway").notNull().default("midtrans"),
     hosting: text("hosting").notNull().default("external"),
     /** Browser pixel ids, e.g. {"meta": "...", "tiktok": "...", "gtag": "..."}. */
@@ -59,7 +60,7 @@ export const landingPages = pgTable(
   },
   (t) => [
     check("landing_pages_lp_key_check", sql`${t.lpKey} ~ '^lp_[0-9A-Za-z]{8,40}$'`),
-    inCheck("landing_pages_gateway_check", t.gateway, ["midtrans"]),
+    inCheck("landing_pages_gateway_check", t.gateway, ["midtrans", "duitku"]),
     inCheck("landing_pages_hosting_check", t.hosting, ["external", "zip"]),
     jsonObject("landing_pages_pixels_check", t.pixels),
   ],
@@ -266,7 +267,10 @@ export const orders = pgTable(
   ],
 );
 
-/** One row per Snap create; `midtrans_order_id = {publicId}-{n}`. */
+/**
+ * One row per payment created at a gateway; `midtrans_order_id = {publicId}-{n}` is the order id sent to it, whichever gateway it is (the
+ * table and its columns keep the names of the first one). For Duitku `snap_token` holds the invoice reference.
+ */
 export const midtransAttempts = pgTable(
   "midtrans_attempts",
   {
@@ -276,6 +280,7 @@ export const midtransAttempts = pgTable(
       .references(() => orders.id, { onDelete: "restrict" }),
     n: integer("n").notNull(),
     midtransOrderId: text("midtrans_order_id").notNull().unique("midtrans_attempts_midtrans_order_id_key"),
+    gateway: text("gateway").notNull().default("midtrans"),
     status: text("status").notNull().default("requested"),
     snapToken: text("snap_token"),
     redirectUrl: text("redirect_url"),
@@ -297,6 +302,7 @@ export const midtransAttempts = pgTable(
     check("midtrans_attempts_n_check", sql`${t.n} >= 1`),
     check("midtrans_attempts_midtrans_order_id_check", sql`char_length(${t.midtransOrderId}) <= 50`),
     inCheck("midtrans_attempts_status_check", t.status, ["requested", "created", "failed"]),
+    inCheck("midtrans_attempts_gateway_name_check", t.gateway, ["midtrans", "duitku"]),
     check(
       "midtrans_attempts_gateway_check",
       sql`(${t.gatewayStatus} IS NULL) = (${t.gatewayCheckedAt} IS NULL) AND char_length(${t.gatewayStatus}) <= 64 AND char_length(${t.gatewayFraudStatus}) <= 64`,

@@ -55,8 +55,60 @@ type Answer = "ok" | "ignored" | "invalid" | "signature" | "rate_limited" | "una
 
 const STATUS: Readonly<Record<Answer, number>> = { ok: 200, ignored: 200, invalid: 400, signature: 401, rate_limited: 429, unavailable: 503 };
 
-const answer = (kind: Answer, extra: Record<string, string> = {}): Response =>
+export const answer = (kind: Answer, extra: Record<string, string> = {}): Response =>
   json(STATUS[kind], kind === "ok" || kind === "ignored" ? { v: 1, ok: true } : { v: 1, error: kind }, null, extra);
+
+/** The rate limits of a payment webhook, per gateway: null when allowed, else the refusal. */
+export async function webhookRefusal(valkey: Valkey, gateway: string, headers: Headers, log: Logger): Promise<Response | null> {
+  const ip = clientIp(headers);
+  const network = throttleBucket48(ip);
+  const limits: RateLimit[] = [
+    ...(network === null ? [] : [{ key: `webhook:${gateway}:ip48:${network}`, limit: WEBHOOK_IP48_CAP, windowMs: WEBHOOK_IP_WINDOW_MS }]),
+    { key: `webhook:${gateway}:ip:${throttleBucket(ip)}`, limit: WEBHOOK_IP_CAP, windowMs: WEBHOOK_IP_WINDOW_MS },
+  ];
+  const limited = await hitRateLimits(valkey, limits);
+  if (limited.allowed) return null;
+  log("warn", `webhook.${gateway}.refused`, { reason: limits[limited.index]?.key.includes(":ip48:") === true ? "rate_limited_ip48" : "rate_limited_ip" });
+  return answer("rate_limited", { "retry-after": String(limited.retryAfterSeconds) });
+}
+
+export interface StoredNotification {
+  /** The attempt's order id at the gateway. */
+  readonly orderId: string;
+  readonly transactionStatus: string;
+  readonly statusCode: string;
+  /** Lowercase hex. */
+  readonly signature: string;
+  readonly summary: Readonly<Record<string, string>>;
+}
+
+/** Step 7: the inbox row and its outbox row in one transaction; a repeat of the same notification is a duplicate. */
+export async function storeNotification(sql: Sql, n: StoredNotification): Promise<"new" | "duplicate"> {
+  return sql.begin(async (tx) => {
+    const [inserted] = await tx<{ id: string }[]>`
+      INSERT INTO public.payment_notifications (midtrans_order_id, transaction_status, status_code, signature, raw)
+      VALUES (${n.orderId}, ${n.transactionStatus}, ${n.statusCode}, ${n.signature}, ${JSON.stringify(n.summary)}::text::jsonb)
+      ON CONFLICT ON CONSTRAINT payment_notifications_dedupe_key DO NOTHING
+      RETURNING id`;
+    const id =
+      inserted?.id ??
+      (
+        await tx<{ id: string }[]>`
+          SELECT id FROM public.payment_notifications
+           WHERE midtrans_order_id = ${n.orderId} AND transaction_status = ${n.transactionStatus} AND status_code = ${n.statusCode} AND signature = ${n.signature}`
+      )[0]?.id;
+    if (id === undefined) throw new Error("the notification row vanished");
+    await tx`SELECT public.enqueue_notification(${id}::uuid)`;
+    return inserted === undefined ? "duplicate" : "new";
+  });
+}
+
+/** Every failure we want the gateway to repeat answers 503. */
+export function webhookFailure(gateway: string, error: unknown, log: Logger): Response {
+  const reason = isValkeyUnavailable(error) ? "valkey_unavailable" : isSettingsUnavailable(error) || isServerKeyUnavailable(error) ? `${gateway}_key_unavailable` : "internal";
+  log("error", `webhook.${gateway}.failed`, { reason }, error);
+  return answer("unavailable");
+}
 
 export async function handleMidtransNotification(deps: MidtransWebhookDeps, request: Request): Promise<Response> {
   const requestId = randomUUID();
@@ -75,17 +127,8 @@ export async function handleMidtransNotification(deps: MidtransWebhookDeps, requ
       return answer("signature");
     }
 
-    const ip = clientIp(request.headers);
-    const network = throttleBucket48(ip);
-    const limits: RateLimit[] = [
-      ...(network === null ? [] : [{ key: `webhook:midtrans:ip48:${network}`, limit: WEBHOOK_IP48_CAP, windowMs: WEBHOOK_IP_WINDOW_MS }]),
-      { key: `webhook:midtrans:ip:${throttleBucket(ip)}`, limit: WEBHOOK_IP_CAP, windowMs: WEBHOOK_IP_WINDOW_MS },
-    ];
-    const limited = await hitRateLimits(deps.valkey, limits);
-    if (!limited.allowed) {
-      log("warn", "webhook.midtrans.refused", { reason: limits[limited.index]?.key.includes(":ip48:") === true ? "rate_limited_ip48" : "rate_limited_ip" });
-      return answer("rate_limited", { "retry-after": String(limited.retryAfterSeconds) });
-    }
+    const refused = await webhookRefusal(deps.valkey, "midtrans", request.headers, log);
+    if (refused !== null) return refused;
 
     const serverKey = await deps.serverKey(deps.sql, deps.opener);
     if (!verifySignature(notification.signed, serverKey)) {
@@ -98,33 +141,17 @@ export async function handleMidtransNotification(deps: MidtransWebhookDeps, requ
       return answer("ignored");
     }
 
-    const outcome = await deps.sql.begin(async (tx) => {
-      const key = [signed.order_id, notification.transactionStatus, signed.status_code, signed.signature_key.toLowerCase()] as const;
-      const [inserted] = await tx<{ id: string }[]>`
-        INSERT INTO public.payment_notifications (midtrans_order_id, transaction_status, status_code, signature, raw)
-        VALUES (${key[0]}, ${key[1]}, ${key[2]}, ${key[3]}, ${JSON.stringify(notification.summary)}::text::jsonb)
-        ON CONFLICT ON CONSTRAINT payment_notifications_dedupe_key DO NOTHING
-        RETURNING id`;
-      const id =
-        inserted?.id ??
-        (
-          await tx<{ id: string }[]>`
-            SELECT id FROM public.payment_notifications
-             WHERE midtrans_order_id = ${key[0]} AND transaction_status = ${key[1]} AND status_code = ${key[2]} AND signature = ${key[3]}`
-        )[0]?.id;
-      if (id === undefined) throw new Error("the notification row vanished");
-      await tx`SELECT public.enqueue_notification(${id}::uuid)`;
-      return inserted === undefined ? "duplicate" : "new";
+    const outcome = await storeNotification(deps.sql, {
+      orderId: signed.order_id,
+      transactionStatus: notification.transactionStatus,
+      statusCode: signed.status_code,
+      signature: signed.signature_key.toLowerCase(),
+      summary: notification.summary,
     });
     log("info", "webhook.midtrans.stored", { outcome, status: notification.transactionStatus });
     return answer("ok");
   } catch (error) {
-    if (isValkeyUnavailable(error) || isSettingsUnavailable(error) || isServerKeyUnavailable(error)) {
-      log("error", "webhook.midtrans.failed", { reason: isValkeyUnavailable(error) ? "valkey_unavailable" : "midtrans_key_unavailable" }, error);
-      return answer("unavailable");
-    }
-    // A real database error (or anything unexpected): 503, so Midtrans delivers the notification again, four times (a 500 only once).
-    log("error", "webhook.midtrans.failed", { reason: "internal" }, error);
-    return answer("unavailable");
+    // A real database error too: 503, so Midtrans delivers the notification again, four times (a 500 only once).
+    return webhookFailure("midtrans", error, log);
   }
 }

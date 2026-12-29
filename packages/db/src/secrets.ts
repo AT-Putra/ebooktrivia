@@ -64,4 +64,6 @@ export const SECRET_NAMES = {
   wahaApiKey: (serverId: string): string => `waha.${serverId.replaceAll("-", "").toLowerCase()}.api_key`,
   /** The Midtrans server key of one environment (payment scope). */
   midtransServerKey: (environment: "sandbox" | "production"): string => `midtrans.${environment}.server_key`,
+  /** Duitku's merchant code and API key of one environment, together (payment scope; adapters parseDuitkuCredentials). */
+  duitkuCredentials: (environment: "sandbox" | "production"): string => `duitku.${environment}.credentials`,
 } as const;

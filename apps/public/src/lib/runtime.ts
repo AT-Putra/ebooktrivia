@@ -4,7 +4,7 @@
 import { createSafeFetch, type HttpFetch } from "@ebooktrivia/adapters";
 import { fileUrlKeyFromEnv, openerFromEnv, sealerFromEnv, type SecretSealer, type WaReadSealer, waReadSealerFromEnv } from "@ebooktrivia/crypto";
 import { capProviders, type CapRouteDeps } from "./cap-routes.ts";
-import { createMidtransKeyCache } from "./checkout/data.ts";
+import { createDuitkuKeyCache, createMidtransKeyCache } from "./checkout/data.ts";
 import { type CheckoutDeps, SNAP_TIMEOUT_MS } from "./checkout/handler.ts";
 import { type Env, isPublicConfigError, loadPublicConfig, PublicConfigError } from "./config.ts";
 import { assertPublicLogin, createPublicSql } from "./db.ts";
@@ -27,6 +27,8 @@ export interface PublicRuntime {
   readonly sdk: SdkRouteDeps;
   /** The Midtrans notification inbox (US-021). */
   readonly webhooks: MidtransWebhookDeps;
+  /** The same, with Duitku's key. */
+  readonly duitkuWebhooks: MidtransWebhookDeps;
   /** The WAHA webhook (US-025): buyer-first messages and delivery acks. */
   readonly wahaWebhook: WahaWebhookDeps;
   /** The signed ebook download URLs (US-025). */
@@ -125,6 +127,7 @@ export async function createRuntime(env: Env): Promise<PublicRuntime> {
     cap: { sql, valkey, capFor, log: logEvent },
     sdk: { sql, valkey, domain: config.domain, mode: config.mode, configCache: createConfigCache(), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logEvent },
     webhooks: { sql, valkey, opener, serverKey: createMidtransKeyCache(config.mode), log: logEvent },
+    duitkuWebhooks: { sql, valkey, opener, serverKey: createDuitkuKeyCache(config.mode), log: logEvent },
     // The development copy hears production's numbers too: it never marks a real buyer's chat as read.
     wahaWebhook: { sql, valkey, hmacSecret: config.wahaWebhookSecret, log: logEvent, readSealer: config.mode === "development" ? undefined : readSealer(env) },
     files: { valkey, domain: config.domain, dataDir: config.dataDir, key: fileUrlKeyFromEnv(env), log: logEvent },

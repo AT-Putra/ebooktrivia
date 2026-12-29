@@ -107,8 +107,8 @@ GRANT UPDATE (
 
 -- midtrans_attempts: what the checkout's dedupe and bookkeeping read (US-020 security review P2-7), never
 -- another order's snap_token or redirect_url.
-GRANT SELECT (id, order_id, n, status, created_at) ON public.midtrans_attempts TO public_rw;
-GRANT INSERT (order_id, n, midtrans_order_id, status, snap_token, redirect_url, error)
+GRANT SELECT (id, order_id, n, status, gateway, created_at) ON public.midtrans_attempts TO public_rw;
+GRANT INSERT (order_id, n, midtrans_order_id, gateway, status, snap_token, redirect_url, error)
   ON public.midtrans_attempts TO public_rw;
 GRANT UPDATE (status, snap_token, redirect_url, error, updated_at) ON public.midtrans_attempts TO public_rw;
 

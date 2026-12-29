@@ -1,8 +1,9 @@
 // What the checkout and Cap routes read from PostgreSQL (as public_rw, sql/grants.sql). Every read is
 // of the deployment's own state: the landing page and its registered hosts, the catalog price (AC-S5:
 // the amount is never taken from the client), the published legal pages, the bounded settings and the
-// sealed Midtrans server key.
-import { type AppMode, enabledMidtransMethods, type GatewayEnvironment, gatewayEnvironment, type MidtransMethod } from "@ebooktrivia/core";
+// sealed keys of the payment gateways.
+import { type DuitkuCredentials, parseDuitkuCredentials } from "@ebooktrivia/adapters";
+import { type AppMode, enabledMidtransMethods, type GatewayEnvironment, gatewayEnvironment, isPaymentGateway, type MidtransMethod, type PaymentGateway } from "@ebooktrivia/core";
 import { isCryptoError, type SecretOpener } from "@ebooktrivia/crypto";
 // The subpath, not "@ebooktrivia/db": that index pulls the drizzle schema into the bundle (code review).
 import { SECRET_NAMES } from "@ebooktrivia/db/secrets";
@@ -15,6 +16,7 @@ export interface LandingPage {
   readonly lpKey: string;
   readonly active: boolean;
   readonly hosts: readonly string[];
+  readonly gateway: PaymentGateway;
   readonly programId: string;
   readonly programStatus: string;
   readonly salesStartAt: Date;
@@ -41,6 +43,7 @@ export async function loadLandingPage(sql: Sql, lpKey: string): Promise<LandingP
       id: string;
       active: boolean;
       hosts: string[];
+      gateway: string;
       program_id: string;
       program_status: string;
       sales_start_at: Date;
@@ -52,7 +55,7 @@ export async function loadLandingPage(sql: Sql, lpKey: string): Promise<LandingP
       now: Date;
     }[]
   >`
-    SELECT lp.id, lp.active,
+    SELECT lp.id, lp.active, lp.gateway,
            coalesce((SELECT array_agg(d.host ORDER BY d.host) FROM public.lp_domains d WHERE d.landing_page_id = lp.id), '{}') AS hosts,
            p.id AS program_id, p.status::text AS program_status, p.sales_start_at, p.sales_end_at,
            pr.id AS product_id, pr.title AS product_title, pr.active AS product_active, pr.price_idr::text AS price_idr,
@@ -62,8 +65,10 @@ export async function loadLandingPage(sql: Sql, lpKey: string): Promise<LandingP
       JOIN public.products pr ON pr.id = p.product_id
      WHERE lp.lp_key = ${lpKey}`;
   if (row === undefined) return undefined;
+  if (!isPaymentGateway(row.gateway)) throw new Error("the landing page names an unknown payment gateway");
   return {
     id: row.id,
+    gateway: row.gateway,
     lpKey,
     active: row.active,
     hosts: row.hosts,
@@ -207,11 +212,11 @@ export async function visitBelongs(sql: Sql, visitId: string, landingPageId: str
 }
 
 // ---------------------------------------------------------------------------------------------
-// The Midtrans server key (sealed payment secret, US-017)
+// The keys of the payment gateways (sealed payment secrets, US-017)
 
 export class ServerKeyUnavailable extends Error {
   constructor(reason: "missing" | "unreadable") {
-    super(`the Midtrans server key is ${reason}`);
+    super(`the payment gateway key is ${reason}`);
     this.name = "ServerKeyUnavailable";
   }
 }
@@ -230,16 +235,16 @@ interface PaymentSecretRow {
   updated_at: Date;
 }
 
-async function serverKeyRow(sql: Sql, environment: MidtransEnvironment): Promise<PaymentSecretRow> {
+async function secretRow(sql: Sql, name: string): Promise<PaymentSecretRow> {
   const rows = await sql<PaymentSecretRow[]>`
     SELECT id, name, ciphertext, nonce, sealed_dek, key_id, bound_host, updated_at FROM public.get_payment_secret()
-     WHERE name = ${SECRET_NAMES.midtransServerKey(environment)}`;
+     WHERE name = ${name}`;
   const row = rows[0];
   if (row === undefined) throw new ServerKeyUnavailable("missing");
   return row;
 }
 
-function openServerKey(opener: SecretOpener, row: PaymentSecretRow): string {
+function openSecretRow(opener: SecretOpener, row: PaymentSecretRow): string {
   try {
     return opener.openSecret({ id: row.id, scope: "payment", name: row.name, adnetId: null, boundHost: row.bound_host, keyId: row.key_id, ciphertext: row.ciphertext, nonce: row.nonce, sealedDek: row.sealed_dek });
   } catch (error) {
@@ -254,10 +259,21 @@ function openServerKey(opener: SecretOpener, row: PaymentSecretRow): string {
  * in Midtrans' Basic auth header; it is never logged and never part of an error.
  */
 export async function midtransServerKey(sql: Sql, opener: SecretOpener, environment: MidtransEnvironment): Promise<string> {
-  return openServerKey(opener, await serverKeyRow(sql, environment));
+  return openSecretRow(opener, await secretRow(sql, SECRET_NAMES.midtransServerKey(environment)));
 }
 
-/** The deployment's server key, from a MidtransKeyCache. */
+const duitkuCredentialsOf = (json: string): DuitkuCredentials => {
+  const credentials = parseDuitkuCredentials(json);
+  if (credentials === undefined) throw new ServerKeyUnavailable("unreadable");
+  return credentials;
+};
+
+/** Duitku's merchant code and API key of `environment`; the key only ever makes signatures and never leaves this process. */
+export async function duitkuCredentials(sql: Sql, opener: SecretOpener, environment: MidtransEnvironment): Promise<DuitkuCredentials> {
+  return duitkuCredentialsOf(openSecretRow(opener, await secretRow(sql, SECRET_NAMES.duitkuCredentials(environment))));
+}
+
+/** The deployment's key for a notification route: Midtrans' server key, or Duitku's API key. */
 export type MidtransKeyCache = (sql: Sql, opener: SecretOpener) => Promise<string>;
 
 /**
@@ -268,14 +284,22 @@ export type MidtransKeyCache = (sql: Sql, opener: SecretOpener) => Promise<strin
  * also holds key_id and the nonce, which every encryption draws anew, so a re-encryption is detected even
  * if updated_at was not bumped (security review US-021 P2-B). A failure is never cached.
  */
-export function createMidtransKeyCache(mode: AppMode, ttlMs = 60_000, now: () => number = Date.now): MidtransKeyCache {
+export const createMidtransKeyCache = (mode: AppMode, ttlMs?: number, now?: () => number): MidtransKeyCache => createPaymentSecretCache(SECRET_NAMES.midtransServerKey, mode, ttlMs, now);
+
+/** Duitku's API key alone, for its callback route: cached the same way and for the same reason. */
+export function createDuitkuKeyCache(mode: AppMode): MidtransKeyCache {
+  const secret = createPaymentSecretCache(SECRET_NAMES.duitkuCredentials, mode);
+  return async (sql, opener) => duitkuCredentialsOf(await secret(sql, opener)).apiKey;
+}
+
+function createPaymentSecretCache(nameOf: (environment: MidtransEnvironment) => string, mode: AppMode, ttlMs = 60_000, now: () => number = Date.now): MidtransKeyCache {
   let cached: { readonly checkedAt: number; readonly version: string; readonly key: string } | undefined;
   return async (sql, opener) => {
     if (cached !== undefined && now() - cached.checkedAt < ttlMs) return cached.key;
     const environment = await midtransEnvironment(sql, mode);
-    const row = await serverKeyRow(sql, environment);
+    const row = await secretRow(sql, nameOf(environment));
     const version = [environment, row.id, String(row.updated_at.getTime()), row.key_id, Buffer.from(row.nonce).toString("hex")].join("|");
-    const key = cached?.version === version ? cached.key : openServerKey(opener, row);
+    const key = cached?.version === version ? cached.key : openSecretRow(opener, row);
     cached = { checkedAt: now(), version, key };
     return key;
   };
