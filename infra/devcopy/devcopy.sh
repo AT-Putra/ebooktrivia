@@ -118,17 +118,40 @@ units() {
 
 # The one process production shares, last: an installation that stops earlier leaves nothing for Caddy to pick up at its next start.
 caddy_files() {
-  local qdir
+  local qdir main=$MAIN/caddy/Caddyfile
   qdir=$(quadlet_dir)
   ensure_dir "$MAIN/caddy/sites" 750 root "$APP"
   put_file "$ETC/caddy.env" 640 root "$APP" < <(printf 'DEV_DOMAIN=%s\nDEV_WAHA_ALLOWED_CIDRS=%s\n' "$DEV_DOMAIN" "$CFG_WAHA_ALLOWED_CIDRS")
-  caddy_changed=$LAST_CHANGED
   put_file "$MAIN/caddy/sites/dev.Caddyfile" 640 root "$APP" <"$HERE/dev.Caddyfile"
-  if ((LAST_CHANGED)); then caddy_changed=1; fi
+  # Production's installed Caddyfile may be of a release from before the development copy. The line stays after a removal: it matches nothing then.
+  if ! grep -q '^import /etc/caddy/sites/' "$main"; then
+    local next
+    next=$(cat "$main" && printf '\nimport /etc/caddy/sites/*.Caddyfile')
+    put_file "$main" "$(stat -c %a "$main")" "$(stat -c %U "$main")" "$(stat -c %G "$main")" <<<"$next"
+  fi
   app_ensure_dir "$qdir/caddy.container.d" 700
   app_put_file "$qdir/caddy.container.d/50-devcopy.conf" 644 <"$HERE/files/caddy-devcopy.conf"
-  if ((LAST_CHANGED)); then caddy_changed=1; fi
   if ! ((${EBT_PROVISION_SIM:-0})); then restorecon -RF "$MAIN/caddy"; fi
+  user_systemctl daemon-reload
+}
+
+# Caddy started before one of its files was written. Not "a file changed in this run": an installation that was interrupted before the
+# restart must be finished by the next one.
+caddy_is_behind() {
+  local started newer
+  started=$(as_app podman inspect --format '{{.State.StartedAt.Unix}}' caddy 2>/dev/null </dev/null) || return 0
+  newer=$(find "$MAIN/caddy/Caddyfile" "$MAIN/caddy/sites/dev.Caddyfile" "$ETC/caddy.env" "$(quadlet_dir)/caddy.container.d/50-devcopy.conf" -newermt "@$started")
+  [[ -n $newer ]]
+}
+
+# Takes the development sites out of Caddy's next start; the folder goes too unless production keeps a file of its own in it.
+drop_caddy_files() {
+  local dir
+  dir=$(quadlet_dir)/caddy.container.d
+  app_remove "$dir/50-devcopy.conf"
+  # shellcheck disable=SC2016 # expands in the app user's shell
+  app_sh '[[ ! -d $1 ]] || rmdir --ignore-fail-on-non-empty -- "$1"' "$dir"
+  rm -f "$MAIN/caddy/sites/dev.Caddyfile"
   user_systemctl daemon-reload
 }
 
@@ -187,7 +210,6 @@ start_and_wait() {
 install_all() {
   local image
   for image in worker public admin; do as_app podman image exists "localhost/ebooktrivia/$image:dev" || die "no $image:dev image: run '$0 build' first"; done
-  caddy_changed=0
   config
   units
   production_reader
@@ -198,10 +220,18 @@ install_all() {
   dev_psql -c "INSERT INTO public.app_settings (key, value) VALUES ('deployment.environment', '\"development\"') ON CONFLICT (key) DO NOTHING" </dev/null
   for unit in dev-valkey dev-worker dev-sync dev-public dev-admin; do start_and_wait "$unit"; done
   caddy_files
-  if ((caddy_changed)); then
-    # Checked with the installed files before the one shared process is touched: a broken site file must not take production down.
-    check_caddy
-    user_systemctl restart caddy.service || die "Caddy did not restart: run '$0 remove' to take the development sites out"
+  if caddy_is_behind; then
+    # Checked with the installed files before the one shared process is touched: a broken site file must not take production down, neither
+    # now nor at Caddy's next start.
+    if ! check_caddy; then
+      drop_caddy_files
+      die "the Caddy configuration with the development sites does not validate; they were taken out again and Caddy was not touched"
+    fi
+    if ! user_systemctl restart caddy.service; then
+      drop_caddy_files
+      user_systemctl restart caddy.service || die "CADDY DOES NOT RUN, production is down: journalctl SYSLOG_IDENTIFIER=caddy"
+      die "Caddy did not start with the development sites; they were taken out again and it runs without them"
+    fi
     changed "caddy restarted with the development sites"
   else
     ok "caddy unchanged"
@@ -211,11 +241,13 @@ install_all() {
 }
 
 check_caddy() {
-  local image
+  local image output
   image=$(sed -n 's/^Image=//p' "$REPO/infra/quadlet/caddy.container")
-  as_app podman run --rm --network none --env-file "$MAIN/caddy.env" --env-file "$ETC/caddy.env" -v "$MAIN/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-    -v "$MAIN/caddy/sites:/etc/caddy/sites:ro" "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
-    die "the Caddy configuration with the development sites does not validate; Caddy was not touched"
+  if ! output=$(as_app podman run --rm --network none --env-file "$MAIN/caddy.env" --env-file "$ETC/caddy.env" -v "$MAIN/caddy:/etc/caddy:ro" \
+    "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 </dev/null); then
+    tail -n 5 <<<"$output" >&2
+    return 1
+  fi
   ok "Caddy configuration valid with the development sites"
 }
 
@@ -248,10 +280,7 @@ remove_all() {
   local file qdir unit
   qdir=$(quadlet_dir)
   for unit in "${UNITS[@]}"; do user_systemctl stop "$unit.service" 2>/dev/null || true; done
-  app_remove "$qdir/caddy.container.d/50-devcopy.conf"
-  app_remove "$qdir/caddy.container.d"
-  rm -f "$MAIN/caddy/sites/dev.Caddyfile"
-  user_systemctl daemon-reload
+  drop_caddy_files
   user_systemctl restart caddy.service
   for file in "$HERE"/quadlet/*; do app_remove "$qdir/$(basename "$file")"; done
   user_systemctl daemon-reload

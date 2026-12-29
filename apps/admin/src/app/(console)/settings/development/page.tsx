@@ -37,7 +37,7 @@ export default async function DevelopmentPage() {
           Everyone you give it to can open the development landing page
           {rt.settings.domain === null ? "" : `, https://landing.${rt.settings.domain}/`}. To take access away from one person, save a new password: it signs everyone out.
         </CardDescription>
-        <ActionForm inlineActions action={saveDevPasswordAction} submitLabel="Save password" className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end" testId="dev-password-form">
+        <ActionForm action={saveDevPasswordAction} submitLabel="Save password" className="grid gap-3" testId="dev-password-form">
           <TextField id="dev-password" name="password" label="New shared password" type="password" autoComplete="new-password" maxLength={128} hint={`At least ${String(DEV_PASSWORD_MIN)} characters. It cannot be shown again.`} />
         </ActionForm>
       </Card>

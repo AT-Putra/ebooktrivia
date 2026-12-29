@@ -50,8 +50,9 @@ sudo /opt/ebooktrivia-dev/infra/devcopy/devcopy.sh build
 sudo /opt/ebooktrivia-dev/infra/devcopy/devcopy.sh install
 ```
 
-`install` restarts one thing of production: Caddy, once, after checking the new configuration (waiting connections are held by its socket). It
-adds the login `ebt_devsync` and the function `dev_export()` to production's database; no production container is restarted.
+`install` restarts one thing of production: Caddy, once, after checking the new configuration. Do it in a quiet hour: the restart takes about a
+second, and some of the visitors who connect in that second get a connection error and must reload (rehearsal, 2026-12-29: 8 of 200 at ten a
+second); `remove` restarts it once more. It adds the login `ebt_devsync` and the function `dev_export()` to production's database; no production container is restarted.
 
 Then, once:
 

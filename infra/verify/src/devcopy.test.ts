@@ -84,8 +84,11 @@ describe("production's side", () => {
     expect(own.length > 0 && own.every((u) => u.startsWith("dev-"))).toBe(true);
     const touched = [...script.matchAll(/user_systemctl (?:restart|stop|start|disable) "?([^\s";]+)/g)].map((m) => m[1] ?? "");
     expect(touched.filter((u) => !/^(?:dev-[a-z]+|caddy|\$1|\$unit)\.service$/.test(u))).toEqual([]);
-    expect(script.indexOf("    check_caddy\n")).toBeGreaterThan(0);
-    expect(script.indexOf("    check_caddy\n")).toBeLessThan(script.indexOf("    user_systemctl restart caddy.service || die"));
+    const installs = script.slice(script.indexOf("install_all() {"), script.indexOf("check_caddy() {"));
+    expect(installs.indexOf("if ! check_caddy; then")).toBeGreaterThan(0);
+    expect(installs.indexOf("if ! check_caddy; then")).toBeLessThan(installs.indexOf("restart caddy.service"));
+    // A site file that does not validate, or that Caddy does not start with, is not left for production's next start.
+    expect(installs.match(/drop_caddy_files/g)).toHaveLength(2);
   });
 });
 
