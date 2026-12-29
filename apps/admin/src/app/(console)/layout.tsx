@@ -10,7 +10,7 @@ import { can, type Permission, type QuestionPermission } from "../../lib/policy.
 import { openAlertCount } from "../../lib/alerts/open-alerts.ts";
 import { reviewCount } from "../../lib/review/review.ts";
 
-type Entry = NavItem & { readonly permission: Exclude<Permission, QuestionPermission> };
+type Entry = NavItem & { readonly permission: Exclude<Permission, QuestionPermission>; /** Shown in the development copy only (EBT_APP_MODE). */ readonly developmentOnly?: true };
 
 /** The menu in groups by what the pages are for (the Owner's choice, 2026-11-25: 7 groups, collapsible). */
 const NAV: readonly { readonly id: string; readonly label: string; readonly items: readonly Entry[] }[] = [
@@ -80,6 +80,7 @@ const NAV: readonly { readonly id: string; readonly label: string; readonly item
     id: "system",
     label: "System",
     items: [
+      { href: "/settings/development", label: "Development mode", icon: "development", permission: "app_settings.edit", developmentOnly: true },
       { href: "/settings/limits", label: "Limits", icon: "limits", permission: "app_settings.edit" },
       // The open alerts (Owner decision 2026-11-25), with the number open at warning or above as its badge; who receives them is its own page.
       { href: "/alerts", label: "Alerts", icon: "alerts", permission: "alerts.view" },
@@ -93,7 +94,7 @@ const NAV: readonly { readonly id: string; readonly label: string; readonly item
 
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
   const admin = await requireAdmin({ permission: "dashboard.view" });
-  const { sql } = await getRuntime();
+  const { sql, settings } = await getRuntime();
   const [waiting, alertsOpen] = await Promise.all([
     can(admin.role, "order.review.resolve") ? reviewCount(sql) : 0,
     can(admin.role, "alerts.view") ? openAlertCount(sql) : 0,
@@ -103,7 +104,7 @@ export default async function ConsoleLayout({ children }: { children: ReactNode 
   const groups: NavGroup[] = NAV.map(({ id, label, items }) => ({
     id,
     label,
-    items: items.filter((item) => can(admin.role, item.permission)).map(({ href, label: name, icon }) => ({ href, label: name, icon, ...(badges[icon] === undefined ? {} : { badge: badges[icon] }) })),
+    items: items.filter((item) => can(admin.role, item.permission) && (item.developmentOnly !== true || settings.mode === "development")).map(({ href, label: name, icon }) => ({ href, label: name, icon, ...(badges[icon] === undefined ? {} : { badge: badges[icon] }) })),
   })).filter((g) => g.items.length > 0);
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
