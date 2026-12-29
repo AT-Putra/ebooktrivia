@@ -111,7 +111,8 @@ test.describe("prefers-reduced-motion", () => {
           const longest = Math.max(...toMs(cs.transitionDuration), ...toMs(cs.animationDuration));
           if (Number.isFinite(longest) && longest > 1) offenders.push(`${el.tagName.toLowerCase()}.${(el.getAttribute("class") ?? "").slice(0, 40)} ${longest}ms`);
         }
-        const running = document.getAnimations().filter((a) => a.playState === "running").length;
+        // As above, up to 1 ms is none: the reduced-motion rule makes the ticking timer ring's transition 0.01 ms long, and one can be caught running.
+        const running = document.getAnimations().filter((a) => a.playState === "running" && Number(a.effect?.getComputedTiming().duration) > 1).length;
         return { offenders, running, matches: window.matchMedia("(prefers-reduced-motion: reduce)").matches };
       });
 
