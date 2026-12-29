@@ -4,7 +4,7 @@ import { GATEWAY_HEALTHY, type GatewayHealth, nextGatewayHealth } from "./gatewa
 /** The status after each check: "x" failed, "." good. */
 const run = (checks: string, from: GatewayHealth = GATEWAY_HEALTHY): string => {
   let state = from;
-  return [...checks].map((c) => ((state = nextGatewayHealth(state, c === ".")), state.status === "up" ? "U" : "D")).join("");
+  return Array.from(checks, (c) => ((state = nextGatewayHealth(state, c === ".")), state.status === "up" ? "U" : "D")).join("");
 };
 
 describe("nextGatewayHealth", () => {
