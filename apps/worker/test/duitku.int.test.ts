@@ -51,6 +51,16 @@ describe("a Duitku notification", () => {
     ]);
   });
 
+  it("is charged in the profit report with the fee Duitku reported, not with a Midtrans method's", async () => {
+    const own = await createShop();
+    const order = await createOrder(own);
+    await sql`UPDATE midtrans_attempts SET gateway = 'duitku' WHERE order_id = ${order.id}`;
+    await processed(order, duitku({ fee: "2145.20" }));
+    await sql`SELECT public.refresh_report_rollups()`;
+    expect(await sql`SELECT fee_idr::integer AS fee, fee_missing FROM report_orders_daily WHERE landing_page_id = ${own.landingPageId}`).toEqual([{ fee: 2146, fee_missing: 0 }]);
+    await retireEffects(own);
+  });
+
   it("never pays on the callback's word: another amount goes to review, a failed payment stays unpaid, a pending one is asked again", async () => {
     const wrong = await duitkuOrder();
     await processed(wrong, duitku({ amount: "1000" }));
