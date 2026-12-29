@@ -56,8 +56,8 @@ second); `remove` restarts it once more. It adds the login `ebt_devsync` and the
 
 Then, once:
 
-1. The console's first Owner account: `bootstrap-owner` as in [admin-access.md](admin-access.md), with the image `admin-cli:dev`,
-   `--network dev-data:ip=10.89.61.13` (stop `dev-admin.service` first) and `--env-file /etc/ebooktrivia/devcopy/admin.env`.
+1. The console's first Owner account: `sudo /opt/ebooktrivia-dev/infra/devcopy/devcopy.sh owner <e-mail>` in a terminal (`ssh -t`). It asks for a
+   temporary password; sign in within 72 hours and set up two-factor ([admin-access.md](admin-access.md)).
 2. Console: SMTP, the WAHA server and its two numbers, the Midtrans **sandbox** key, the shared password.
 3. Midtrans **sandbox** dashboard, notification URL: `https://api.<DEV_DOMAIN>/api/v1/webhooks/midtrans`.
 4. WAHA, both numbers: **add** a webhook, keeping the existing entries ([delivery.md](delivery.md) "Setting up the webhook"): URL

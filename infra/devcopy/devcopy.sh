@@ -4,6 +4,7 @@
 #
 #   sudo infra/devcopy/devcopy.sh build            images localhost/ebooktrivia/{public,admin,admin-cli,worker}:dev and /srv/sdk-dev, from this checkout
 #   sudo infra/devcopy/devcopy.sh install          config, units, database, logins; starts everything. Safe to run again (also after `build`)
+#   sudo infra/devcopy/devcopy.sh owner <e-mail>   the console's first account; asks for a temporary password (once, after the first install)
 #   sudo infra/devcopy/devcopy.sh status           what runs, and the proof that no development login gets into production
 #   sudo infra/devcopy/devcopy.sh remove [--data]  stops and removes it, and takes its login out of production; --data also deletes its data
 #
@@ -310,6 +311,21 @@ isolation() {
   ((admitted)) || die "production's PostgreSQL does not let dev-sync in: nothing is copied (journalctl SYSLOG_IDENTIFIER=dev-sync)"
 }
 
+# The console's first account. The command takes the console's own address (the only one its login is admitted from), so the console is off
+# for the time of the question. Not through as_app: that gives up the terminal the password is typed on.
+owner() {
+  local result=0
+  [[ ${1:-} =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || die "usage: $0 owner <e-mail>"
+  [[ -t 0 ]] || die "run this in a terminal (ssh -t): it asks for a password"
+  trap : INT # Ctrl-C at the question must not leave the console stopped
+  user_systemctl stop dev-admin.service
+  (cd / && runuser -u "$APP" -- env -i PATH=/usr/bin:/bin TERM="${TERM:-xterm}" HOME="$(app_home)" XDG_RUNTIME_DIR="/run/user/$(id -u "$APP")" \
+    podman run --rm -it --network dev-data:ip=10.89.61.13 --env-file "$ETC/admin.env" localhost/ebooktrivia/admin-cli:dev bootstrap-owner --email "$1" --name Owner) || result=1
+  start_and_wait dev-admin
+  ((result == 0)) || die "no account was created"
+  printf 'sign in within 72 hours: https://admin.%s/login\n' "$DEV_DOMAIN"
+}
+
 remove_all() {
   local file qdir kind unit
   qdir=$(quadlet_dir)
@@ -338,10 +354,11 @@ remove_all() {
 case ${1:-} in
   build) build ;;
   install) install_all ;;
+  owner) owner "${2:-}" ;;
   status)
     for unit in "${UNITS[@]}" caddy; do printf '%-14s %s\n' "$unit" "$(user_systemctl is-active "$unit.service" || true)"; done
     isolation
     ;;
   remove) remove_all "${2:-}" ;;
-  *) die "usage: $0 build | install | status | remove [--data]" ;;
+  *) die "usage: $0 build | install | owner <e-mail> | status | remove [--data]" ;;
 esac
