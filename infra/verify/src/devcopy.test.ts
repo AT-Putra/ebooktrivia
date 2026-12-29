@@ -1,5 +1,6 @@
 // The development copy (infra/devcopy) next to production on one VM: what its files must never do. The running proof is
 // infra/verify/local/devcopy-sim.sh and `devcopy.sh status` on the VM.
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -78,6 +79,10 @@ describe("the development copy's units", () => {
 });
 
 describe("production's side", () => {
+  it("the installer can be run as the runbook says: it is executable in git", () => {
+    expect(execFileSync("git", ["ls-files", "-s", "devcopy.sh"], { cwd: ROOT, encoding: "utf8" })).toMatch(/^100755 /);
+  });
+
   it("admits the reader from dev-sync's address only", () => {
     const hba = readFileSync(fileURLToPath(new URL("../../provision/files/postgres/pg_hba.conf", import.meta.url)), "utf8");
     const lines = hba.split(/\r?\n/).filter((l) => l.includes("ebt_devsync"));
