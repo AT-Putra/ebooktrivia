@@ -35,7 +35,7 @@ export default async function DuitkuPage() {
           <Link href="/settings/landing-pages" className="underline underline-offset-4">
             Landing pages
           </Link>
-          . The payment methods buyers see are switched on and off in Duitku&rsquo;s dashboard, and refunds are made there too.
+          . The payment methods buyers see are switched on and off in Duitku&rsquo;s dashboard. Refunds are made there too, but we do not see them: the order stays paid here.
         </CardDescription>
       </Card>
       <Card>
