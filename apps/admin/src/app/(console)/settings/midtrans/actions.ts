@@ -25,7 +25,7 @@ export const setMidtransEnvironmentAction = adminAction({ permission: "midtrans.
   saveResult(PATH, async () => {
     const env = environment(form);
     if (formValue(form, "confirm") !== env) throw new InvalidInput(`Type ${env} to confirm the switch.`);
-    await setEnvironment(rt.sql, admin.userId, env);
+    await setEnvironment(rt.sql, rt.settings.mode, admin.userId, env);
     return `Midtrans now runs in ${env}.`;
   }),
 );

@@ -414,6 +414,10 @@ api.{$DOMAIN} {
 	}
 }
 
+# Extra sites: the development copy's, only while it is installed (infra/devcopy). The directory does not exist otherwise, and a pattern
+# that matches no file imports nothing.
+import /etc/caddy/sites/*.Caddyfile
+
 # LP domains (any other host, US-023): on-demand certificates gated by the internal ask, which approves
 # exactly the hosts of public.lp_served_hosts() (registered domains of ACTIVE landing pages hosted as a
 # ZIP with a live version). Static files only, from /srv/lp/hosts/<host>/current: a relative symlink to

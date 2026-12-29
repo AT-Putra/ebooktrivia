@@ -54,7 +54,7 @@ function serializeError(error: unknown): unknown {
   return { type: error.name, message: error.message, ...(typeof code === "string" ? { code } : {}), stack: error.stack };
 }
 
-export function createLogger(options: { readonly level: LogLevel; readonly role: "worker" | "internal" }, destination?: DestinationStream): Logger {
+export function createLogger(options: { readonly level: LogLevel; readonly role: "worker" | "internal" | "dev-sync" }, destination?: DestinationStream): Logger {
   return pino(
     {
       level: options.level,

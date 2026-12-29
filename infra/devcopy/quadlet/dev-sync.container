@@ -1,0 +1,36 @@
+# Copies live production into the development database, one way (apps/worker/src/dev-sync.ts). The ONLY container on both data networks:
+# on production's it logs in as ebt_devsync, which may do nothing but call public.dev_export(), from this address alone (pg_hba.conf).
+[Unit]
+Description=ebooktrivia development copy sync (production to development, read only)
+Wants=dev-postgres.service
+After=dev-postgres.service postgres.service
+
+[Container]
+Image=localhost/ebooktrivia/worker:dev
+Pull=never
+ContainerName=dev-sync
+Network=dev-data.network:ip=10.89.61.17
+Network=ebt-data.network:ip=10.89.51.17
+Exec=node apps/worker/src/main.ts --role=dev-sync
+EnvironmentFile=/etc/ebooktrivia/devcopy/sync.env
+Environment=EBT_APP_MODE=development
+Environment=NODE_OPTIONS=--max-old-space-size=96
+UserNS=keep-id:uid=1000,gid=1000
+Volume=/srv/lp:/srv/lp:ro,z
+Volume=/srv/lp-dev:/srv/lp-dev:z
+LogDriver=journald
+Memory=192m
+ReadOnly=true
+NoNewPrivileges=true
+PodmanArgs=--oom-score-adj=500
+DropCapability=all
+StopTimeout=35
+
+[Service]
+CPUWeight=20
+Restart=always
+RestartSec=10
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

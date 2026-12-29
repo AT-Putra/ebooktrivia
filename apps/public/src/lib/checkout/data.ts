@@ -2,13 +2,13 @@
 // of the deployment's own state: the landing page and its registered hosts, the catalog price (AC-S5:
 // the amount is never taken from the client), the published legal pages, the bounded settings and the
 // sealed Midtrans server key.
-import { enabledMidtransMethods, type MidtransMethod } from "@ebooktrivia/core";
+import { type AppMode, enabledMidtransMethods, type GatewayEnvironment, gatewayEnvironment, type MidtransMethod } from "@ebooktrivia/core";
 import { isCryptoError, type SecretOpener } from "@ebooktrivia/crypto";
 // The subpath, not "@ebooktrivia/db": that index pulls the drizzle schema into the bundle (code review).
 import { SECRET_NAMES } from "@ebooktrivia/db/secrets";
 import type { Sql } from "../db.ts";
 
-export type MidtransEnvironment = "sandbox" | "production";
+export type MidtransEnvironment = GatewayEnvironment;
 
 export interface LandingPage {
   readonly id: string;
@@ -134,23 +134,24 @@ export interface CheckoutSettings {
   readonly enabledMethods: readonly MidtransMethod[];
 }
 
-export async function loadCheckoutSettings(sql: Sql): Promise<CheckoutSettings> {
+export async function loadCheckoutSettings(sql: Sql, mode: AppMode): Promise<CheckoutSettings> {
   const limits = await intSettings(sql, CHECKOUT_KEYS);
   const rows = await sql<{ key: string; value: unknown }[]>`
     SELECT key, value FROM public.app_settings WHERE key IN ('midtrans.environment', 'midtrans.enabled_methods')`;
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const environment = byKey.get("midtrans.environment");
-  if (environment !== "sandbox" && environment !== "production") throw new SettingsUnavailable("midtrans.environment");
+  const environment = gatewayEnvironment(byKey.get("midtrans.environment"), mode);
+  if (environment === null) throw new SettingsUnavailable("midtrans.environment");
   return { limits, midtransEnvironment: environment, enabledMethods: enabledMidtransMethods(byKey.get("midtrans.enabled_methods")) };
 }
 
 export const loadCaptchaSettings = (sql: Sql): Promise<IntSettings<(typeof CAPTCHA_KEYS)[number]>> => intSettings(sql, CAPTCHA_KEYS);
 
 /** The deployment's Midtrans environment alone (the notification route, US-021: it needs nothing else). */
-export async function midtransEnvironment(sql: Sql): Promise<MidtransEnvironment> {
+export async function midtransEnvironment(sql: Sql, mode: AppMode): Promise<MidtransEnvironment> {
   const [row] = await sql<{ value: unknown }[]>`SELECT value FROM public.app_settings WHERE key = 'midtrans.environment'`;
-  if (row?.value !== "sandbox" && row?.value !== "production") throw new SettingsUnavailable("midtrans.environment");
-  return row.value;
+  const environment = gatewayEnvironment(row?.value, mode);
+  if (environment === null) throw new SettingsUnavailable("midtrans.environment");
+  return environment;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -267,11 +268,11 @@ export type MidtransKeyCache = (sql: Sql, opener: SecretOpener) => Promise<strin
  * also holds key_id and the nonce, which every encryption draws anew, so a re-encryption is detected even
  * if updated_at was not bumped (security review US-021 P2-B). A failure is never cached.
  */
-export function createMidtransKeyCache(ttlMs = 60_000, now: () => number = Date.now): MidtransKeyCache {
+export function createMidtransKeyCache(mode: AppMode, ttlMs = 60_000, now: () => number = Date.now): MidtransKeyCache {
   let cached: { readonly checkedAt: number; readonly version: string; readonly key: string } | undefined;
   return async (sql, opener) => {
     if (cached !== undefined && now() - cached.checkedAt < ttlMs) return cached.key;
-    const environment = await midtransEnvironment(sql);
+    const environment = await midtransEnvironment(sql, mode);
     const row = await serverKeyRow(sql, environment);
     const version = [environment, row.id, String(row.updated_at.getTime()), row.key_id, Buffer.from(row.nonce).toString("hex")].join("|");
     const key = cached?.version === version ? cached.key : openServerKey(opener, row);

@@ -1,0 +1,9 @@
+# Development copy: its own PostgreSQL and Valkey and their clients. Internal; Caddy is not on it.
+[Unit]
+Description=ebooktrivia development copy, dev-data
+
+[Network]
+NetworkName=dev-data
+Subnet=10.89.61.0/24
+Gateway=10.89.61.1
+Internal=true

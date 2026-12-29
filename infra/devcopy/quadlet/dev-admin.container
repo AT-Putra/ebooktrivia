@@ -1,0 +1,41 @@
+# The development copy's console. Its uploads go to its own /srv/data-dev and /srv/lp-dev-admin, never to production's directories.
+[Unit]
+Description=ebooktrivia development copy admin app
+Wants=dev-postgres.service dev-valkey.service
+After=dev-postgres.service dev-valkey.service
+
+[Container]
+Image=localhost/ebooktrivia/admin:dev
+Pull=never
+ContainerName=dev-admin
+Network=dev-admin.network:ip=10.89.62.13
+Network=dev-data.network:ip=10.89.61.13
+EnvironmentFile=/etc/ebooktrivia/devcopy/admin.env
+Environment=EBT_APP_MODE=development EDGE_HOST=10.89.62.13 TRUSTED_PROXY_IP=10.89.62.2 EDGE_PORT=3000 EDGE_DRAIN_MS=5000 EDGE_CLOSE_TIMEOUT_MS=15000
+Environment=NODE_OPTIONS=--max-old-space-size=320
+UserNS=keep-id:uid=1000,gid=1000
+Volume=/srv/data-dev:/srv/data:z
+Volume=/srv/lp-dev-admin:/srv/lp:z
+Tmpfs=/app/apps/admin/.next/cache:rw,size=64m,mode=1777
+HealthCmd=bash -c 'exec 3<>/dev/tcp/10.89.62.13/3000 && printf "GET /livez HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "'
+HealthInterval=5s
+HealthTimeout=2s
+HealthRetries=3
+HealthStartPeriod=30s
+Notify=healthy
+LogDriver=journald
+Memory=450m
+ReadOnly=true
+NoNewPrivileges=true
+PodmanArgs=--oom-score-adj=500
+DropCapability=all
+StopTimeout=30
+
+[Service]
+CPUWeight=20
+Restart=always
+TimeoutStartSec=120
+TimeoutStopSec=40
+
+[Install]
+WantedBy=default.target

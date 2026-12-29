@@ -14,7 +14,7 @@ import { apiRequest, captureLog, createShop, DOMAIN, freshIp, newValkey, one, pu
 function deps(overrides: Partial<SdkRouteDeps> = {}): SdkRouteDeps & { readonly logs: ReturnType<typeof captureLog> } {
   const logs = captureLog();
   // A cache of zero lifetime: every request reads the database, so each test sees its own fixture changes.
-  return { sql: publicSql, valkey, domain: DOMAIN, configCache: createConfigCache(0), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logs.log, logs, ...overrides };
+  return { sql: publicSql, valkey, domain: DOMAIN, mode: "production", configCache: createConfigCache(0), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logs.log, logs, ...overrides };
 }
 
 /** `publicSql` that counts the statements run through it (a refusal before any database read runs none). */

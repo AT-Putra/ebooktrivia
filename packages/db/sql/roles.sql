@@ -50,6 +50,9 @@
 -- it and nowhere else. The order status guard (triggers.sql) lets exactly that caller move an order out of `review`, and the decision
 -- ledger is written by nobody else. NOLOGIN, no members, a member of nothing.
 
+-- dev_export is a group with one member at most, the development copy's read login (ebt_devsync, infra/provision/db-roles.sh), and one
+-- privilege: EXECUTE on public.dev_export() (sql/dev-export.sql). It reaches no table and writes nothing.
+
 SELECT pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', false);
 
 DO $roles$
@@ -58,7 +61,7 @@ DECLARE
   m record;
   p record;
 BEGIN
-  FOREACH r IN ARRAY ARRAY['migrator', 'public_rw', 'admin_rw', 'worker_rw', 'internal_rw', 'trivia_override', 'contest_results', 'conversion_refire', 'delivery_resend', 'trivia_play', 'prize_fulfillment', 'pii_eraser', 'order_review'] LOOP
+  FOREACH r IN ARRAY ARRAY['migrator', 'public_rw', 'admin_rw', 'worker_rw', 'internal_rw', 'trivia_override', 'contest_results', 'conversion_refire', 'delivery_resend', 'trivia_play', 'prize_fulfillment', 'pii_eraser', 'order_review', 'dev_export'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = r) THEN
       BEGIN
         EXECUTE pg_catalog.format('CREATE ROLE %I NOLOGIN', r);
@@ -88,7 +91,7 @@ BEGIN
       JOIN pg_catalog.pg_roles g ON g.oid = am.roleid
       JOIN pg_catalog.pg_roles u ON u.oid = am.member
       JOIN pg_catalog.pg_roles gr ON gr.oid = am.grantor
-     WHERE u.rolname IN ('migrator', 'public_rw', 'admin_rw', 'worker_rw', 'internal_rw', 'trivia_override', 'contest_results', 'conversion_refire', 'delivery_resend', 'trivia_play', 'prize_fulfillment', 'pii_eraser', 'order_review')
+     WHERE u.rolname IN ('migrator', 'public_rw', 'admin_rw', 'worker_rw', 'internal_rw', 'trivia_override', 'contest_results', 'conversion_refire', 'delivery_resend', 'trivia_play', 'prize_fulfillment', 'pii_eraser', 'order_review', 'dev_export')
         -- Nobody may be a member of trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play,
         -- prize_fulfillment, pii_eraser or order_review: a member could SET ROLE to it and pass the content lock's override check, confirm
         -- winners, resend a conversion the sink acknowledged, resend a delivery, write the play rows and scores, move a
@@ -102,7 +105,7 @@ BEGIN
   -- session_replication_role, which would switch off ENABLE ORIGIN triggers.
   FOR p IN SELECT parname FROM pg_catalog.pg_parameter_acl LOOP
     EXECUTE pg_catalog.format(
-      'REVOKE ALL ON PARAMETER %I FROM public_rw, admin_rw, worker_rw, internal_rw, migrator, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review CASCADE', p.parname);
+      'REVOKE ALL ON PARAMETER %I FROM public_rw, admin_rw, worker_rw, internal_rw, migrator, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review, dev_export CASCADE', p.parname);
   END LOOP;
 END
 $roles$;
@@ -114,9 +117,9 @@ $roles$;
 DO $db$
 BEGIN
   EXECUTE pg_catalog.format(
-    'REVOKE ALL ON DATABASE %I FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, migrator, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review',
+    'REVOKE ALL ON DATABASE %I FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, migrator, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review, dev_export',
     pg_catalog.current_database());
-  EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO public_rw, admin_rw, worker_rw, internal_rw',
+  EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO public_rw, admin_rw, worker_rw, internal_rw, dev_export',
     pg_catalog.current_database());
   EXECUTE pg_catalog.format('GRANT CONNECT, CREATE, TEMPORARY ON DATABASE %I TO migrator',
     pg_catalog.current_database());
@@ -164,8 +167,8 @@ $override$;
 -- contest_results / conversion_refire / delivery_resend / trivia_play / prize_fulfillment / pii_eraser / order_review, whose functions name public
 -- tables), nothing for PUBLIC.
 ALTER SCHEMA public OWNER TO migrator;
-REVOKE ALL ON SCHEMA public FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review;
-GRANT USAGE ON SCHEMA public TO public_rw, admin_rw, worker_rw, internal_rw, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review;
+REVOKE ALL ON SCHEMA public FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review, dev_export;
+GRANT USAGE ON SCHEMA public TO public_rw, admin_rw, worker_rw, internal_rw, trivia_override, contest_results, conversion_refire, delivery_resend, trivia_play, prize_fulfillment, pii_eraser, order_review, dev_export;
 
 -- Objects migrator creates later get no PUBLIC privileges (functions would otherwise get
 -- EXECUTE to PUBLIC), and no app-role grants: every grant is explicit in grants.sql.

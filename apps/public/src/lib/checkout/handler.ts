@@ -22,7 +22,7 @@
 // unavailable. Bad attribution is dropped and an unknown visit_id ignored; neither fails a checkout.
 import { randomUUID } from "node:crypto";
 import { type CapProvider, createSnapTransaction, type HttpFetch, MIDTRANS_ENDPOINTS, MidtransError } from "@ebooktrivia/adapters";
-import { type MidtransMethod, midtransOrderId, salesState } from "@ebooktrivia/core";
+import { type AppMode, type MidtransMethod, midtransOrderId, salesState } from "@ebooktrivia/core";
 import { SDK_PATTERNS, type SdkCheckoutResponse } from "@ebooktrivia/core/sdk-contract";
 import type { SecretOpener } from "@ebooktrivia/crypto";
 import { clientIp, throttleBucket } from "@ebooktrivia/edge";
@@ -60,6 +60,8 @@ export interface CheckoutDeps {
   readonly midtransFetch: HttpFetch;
   /** The base domain: Snap finish URL https://order.<domain>/{publicId}. */
   readonly domain: string;
+  /** Development mode is locked to the gateways' sandbox (core gatewayEnvironment). */
+  readonly mode: AppMode;
   readonly log: Logger;
   /** How long a duplicate submit waits for the in-flight Snap URL of the same order. */
   readonly inFlightWaitMs?: number;
@@ -105,7 +107,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
       log("warn", "checkout.refused", { reason: "origin" });
       return originRefused();
     }
-    const settings = await loadCheckoutSettings(deps.sql);
+    const settings = await loadCheckoutSettings(deps.sql, deps.mode);
     const { limits } = settings;
     const ip = clientIp(request.headers);
     const perIp = await hitRateLimits(deps.valkey, [{ key: `checkout:ip:${throttleBucket(ip)}`, limit: limits["checkout.ip_cap"], windowMs: limits["checkout.ip_window_seconds"] * 1000 }]);

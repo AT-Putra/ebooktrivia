@@ -2,6 +2,8 @@
 // one stops the process (fail fast). Error messages name the variable, never its value: several
 // of them are credentials.
 
+import { type AppMode, appMode } from "@ebooktrivia/core/app-mode";
+
 export type Env = Readonly<Record<string, string | undefined>>;
 
 export class ConfigError extends Error {
@@ -74,5 +76,13 @@ export function postgresUrl(env: Env, name: string): string {
 export function nodeEnv(env: Env): NodeEnv {
   required(env, "NODE_ENV");
   return oneOf(env, "NODE_ENV", NODE_ENVS, "production");
+}
+/** EBT_APP_MODE (core app-mode.ts): production unless it says development. */
+export function deploymentMode(env: Env): AppMode {
+  try {
+    return appMode(env);
+  } catch {
+    throw new ConfigError("EBT_APP_MODE must be production or development");
+  }
 }
 export const logLevel = (env: Env): LogLevel => oneOf(env, "LOG_LEVEL", LOG_LEVELS, "info");

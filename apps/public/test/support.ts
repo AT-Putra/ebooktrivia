@@ -167,7 +167,7 @@ export const opener = createSecretOpener({ payment: Buffer.from(inject("paymentP
 export function checkoutDeps(overrides: Partial<CheckoutDeps> = {}): CheckoutDeps & { readonly stub: MidtransStub; readonly logs: Captured } {
   const stub = midtransStub();
   const logs = captureLog();
-  return { sql: publicSql, valkey, capFor: capProviders(valkey, CAPTCHA_KEY, SMALL_CHALLENGES), opener, midtransFetch: stub.fetch, domain: DOMAIN, log: logs.log, pollIntervalMs: 50, stub, logs, ...overrides };
+  return { sql: publicSql, valkey, capFor: capProviders(valkey, CAPTCHA_KEY, SMALL_CHALLENGES), opener, midtransFetch: stub.fetch, domain: DOMAIN, mode: "production", log: logs.log, pollIntervalMs: 50, stub, logs, ...overrides };
 }
 
 export function capDeps(overrides: Partial<CapRouteDeps> = {}): CapRouteDeps & { readonly logs: Captured } {

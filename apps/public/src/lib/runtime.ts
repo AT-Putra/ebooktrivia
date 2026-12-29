@@ -9,6 +9,7 @@ import { type CheckoutDeps, SNAP_TIMEOUT_MS } from "./checkout/handler.ts";
 import { type Env, isPublicConfigError, loadPublicConfig, PublicConfigError } from "./config.ts";
 import { assertPublicLogin, createPublicSql } from "./db.ts";
 import { logEvent } from "./log.ts";
+import type { DevGateDeps } from "./dev-gate.ts";
 import type { OrderDeps } from "./order/handler.ts";
 import { CONFIG_BUCKET, createConfigCache, createTokenBuckets, type SdkRouteDeps } from "./sdk-routes.ts";
 import { createPlayAuth } from "./play/auth.ts";
@@ -38,6 +39,8 @@ export interface PublicRuntime {
    * checkout, Cap and the Midtrans webhook are unaffected; the start logs `play.disabled` with the reason.
    */
   readonly play: Omit<PlayDeps, "defer"> | null;
+  /** The shared-password gate of the development copy; null in production, where its routes answer 404. */
+  readonly devGate: DevGateDeps | null;
   readonly close: () => Promise<void>;
 }
 
@@ -118,14 +121,16 @@ export async function createRuntime(env: Env): Promise<PublicRuntime> {
     logEvent("warn", "play.disabled", { reason: playReason ?? "configuration" });
   }
   return {
-    checkout: { sql, valkey, capFor, opener, midtransFetch: midtrans.fetch, domain: config.domain, log: logEvent },
+    checkout: { sql, valkey, capFor, opener, midtransFetch: midtrans.fetch, domain: config.domain, mode: config.mode, log: logEvent },
     cap: { sql, valkey, capFor, log: logEvent },
-    sdk: { sql, valkey, domain: config.domain, configCache: createConfigCache(), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logEvent },
-    webhooks: { sql, valkey, opener, serverKey: createMidtransKeyCache(), log: logEvent },
-    wahaWebhook: { sql, valkey, hmacSecret: config.wahaWebhookSecret, log: logEvent, readSealer: readSealer(env) },
+    sdk: { sql, valkey, domain: config.domain, mode: config.mode, configCache: createConfigCache(), configLimit: createTokenBuckets(CONFIG_BUCKET), log: logEvent },
+    webhooks: { sql, valkey, opener, serverKey: createMidtransKeyCache(config.mode), log: logEvent },
+    // The development copy hears production's numbers too: it never marks a real buyer's chat as read.
+    wahaWebhook: { sql, valkey, hmacSecret: config.wahaWebhookSecret, log: logEvent, readSealer: config.mode === "development" ? undefined : readSealer(env) },
     files: { valkey, domain: config.domain, dataDir: config.dataDir, key: fileUrlKeyFromEnv(env), log: logEvent },
     order: { sql, valkey, domain: config.domain, log: logEvent },
     play,
+    devGate: config.devAccessKey === null ? null : { sql, valkey, domain: config.domain, key: config.devAccessKey, log: logEvent },
     close,
   };
 }

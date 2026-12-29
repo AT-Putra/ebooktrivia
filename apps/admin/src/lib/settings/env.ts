@@ -22,6 +22,8 @@
 //                        per admin: unfinished uploads at once (default 3, 1..20) and their declared
 //                        bytes together (default 300 MiB, at least the PDF cap, at most 2 GiB), so
 //                        staging cannot fill the disk (security review US-017 M1).
+//   EBT_APP_MODE         development: this console belongs to the development copy, which is locked to the payment sandbox
+//                        (core app-mode.ts): no switch to production, no production key. Unset in production.
 //   SECRETS_<SCOPE>_PUBLIC_KEY
 //                        the sealing keys (payment, messaging, conversions; @ebooktrivia/crypto).
 //                        The admin app writes secrets it can never read back. None set: secret
@@ -30,7 +32,7 @@
 //                        REFUSED: admin.env must not hold any private key (plan M2.3, T1: the admin
 //                        process cannot decrypt). Startup fails if one is present, even empty.
 import { isAbsolute } from "node:path";
-import { normalizeHost } from "@ebooktrivia/core";
+import { type AppMode, appMode, normalizeHost } from "@ebooktrivia/core";
 import { isCryptoError, SECRET_SCOPES, type SecretSealer, sealerFromEnv } from "@ebooktrivia/crypto/sealer";
 import { getDomain } from "tldts";
 import { AdminConfigError, type Env } from "../config.ts";
@@ -41,6 +43,7 @@ export const DEFAULT_PDF_MAX_BYTES = 100 * MiB;
 const PDF_MAX_RANGE = { min: MiB, max: 100 * MiB } as const;
 
 export interface SettingsConfig {
+  readonly mode: AppMode;
   readonly domain: string | null;
   readonly dataDir: string | null;
   readonly lpDir: string | null;
@@ -56,6 +59,7 @@ export const DEFAULT_UPLOAD_MAX_OPEN_SESSIONS = 3;
 export const DEFAULT_UPLOAD_MAX_STAGED_BYTES = 300 * MiB;
 
 export const NO_SETTINGS: SettingsConfig = Object.freeze({
+  mode: "production",
   domain: null,
   dataDir: null,
   lpDir: null,
@@ -93,6 +97,14 @@ export function parseDomain(raw: string | undefined): string | null {
   return host;
 }
 
+function modeOf(env: Env): AppMode {
+  try {
+    return appMode(env);
+  } catch {
+    throw new AdminConfigError("EBT_APP_MODE must be production or development");
+  }
+}
+
 export function loadSettingsConfig(env: Env): SettingsConfig {
   const leaked = privateKeyVariables(env);
   if (leaked.length > 0) {
@@ -114,5 +126,5 @@ export function loadSettingsConfig(env: Env): SettingsConfig {
       throw error;
     }
   }
-  return { domain: parseDomain(value(env, "DOMAIN")), dataDir: dataDir ?? null, lpDir: lpDir ?? null, pdfMaxBytes, uploadMaxOpenSessions, uploadMaxStagedBytes, sealer };
+  return { mode: modeOf(env), domain: parseDomain(value(env, "DOMAIN")), dataDir: dataDir ?? null, lpDir: lpDir ?? null, pdfMaxBytes, uploadMaxOpenSessions, uploadMaxStagedBytes, sealer };
 }

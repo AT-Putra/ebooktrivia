@@ -1,0 +1,3 @@
+# The development copy's PostgreSQL data (never production's ebt-pgdata).
+[Volume]
+VolumeName=dev-pgdata

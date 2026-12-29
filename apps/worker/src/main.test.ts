@@ -10,7 +10,7 @@ describe("parseRole", () => {
   });
 
   it("refuses an unknown role or argument", () => {
-    expect(() => parseRole(["--role=admin"])).toThrow(/--role must be worker or internal/);
+    expect(() => parseRole(["--role=admin"])).toThrow(/--role must be worker, internal or dev-sync/);
     expect(() => parseRole(["--role"])).toThrow(/unknown argument/);
     expect(() => parseRole(["--verbose"])).toThrow(/unknown argument/);
     expect(() => parseRole(["--role=worker", "--role=internal"])).toThrow(/once/);

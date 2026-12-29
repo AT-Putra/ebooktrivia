@@ -31,6 +31,8 @@ CURL_IMAGE=docker.io/curlimages/curl:8.17.0
 NET_A=ebt-sim-internet-a
 NET_B=ebt-sim-internet-b
 HOSTS="admin.example.test play.example.test order.example.test api.example.test lp-ok.example.test lp-no.example.test"
+# The development copy's names (devcopy-sim.sh installs it into this running stack); unused until then.
+HOSTS="$HOSTS admin.dev.example.test play.dev.example.test order.dev.example.test api.dev.example.test landing.dev.example.test"
 OUT=${VM_SIM_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/ebt-stack-sim.XXXXXX")}
 mkdir -p "$OUT"
 

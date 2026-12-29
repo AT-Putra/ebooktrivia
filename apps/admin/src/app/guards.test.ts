@@ -149,6 +149,10 @@ const GUARDS: Readonly<Record<string, string>> = {
   "(console)/settings/legal/[programId]/page.tsx": "permission:legal_page.edit",
   "(console)/settings/legal/actions.ts#saveLegalDraftAction": "permission:legal_page.edit",
   "(console)/settings/legal/actions.ts#publishLegalPageAction": "permission:legal_page.edit",
+  // The development copy's shared password and tester reset; 404 / refused in production (EBT_APP_MODE).
+  "(console)/settings/development/page.tsx": "permission:app_settings.edit",
+  "(console)/settings/development/actions.ts#saveDevPasswordAction": "permission:app_settings.edit",
+  "(console)/settings/development/actions.ts#resetTesterAction": "permission:app_settings.edit",
   "(console)/settings/limits/page.tsx": "permission:app_settings.edit",
   "(console)/settings/limits/actions.ts#saveLimitsAction": "permission:app_settings.edit",
   // Reports (US-029): Staff view the dashboard, sales, delivery, postback and contest reports (reports.view, no export); the profit
@@ -301,6 +305,7 @@ describe("server-action directive", () => {
       "(console)/settings/adnets/actions.ts",
       "(console)/settings/alerts/actions.ts",
       "(console)/settings/customer-service/actions.ts",
+      "(console)/settings/development/actions.ts",
       "(console)/settings/landing-pages/actions.ts",
       "(console)/settings/legal/actions.ts",
       "(console)/settings/limits/actions.ts",

@@ -19,7 +19,7 @@ const URL_ = `https://api.${DOMAIN}/api/v1/webhooks/midtrans`;
 
 function deps(overrides: Partial<MidtransWebhookDeps> = {}): MidtransWebhookDeps & { readonly lines: string[] } {
   const logs = captureLog();
-  return { sql: publicSql, valkey, opener, serverKey: createMidtransKeyCache(), log: logs.log, lines: logs.lines, ...overrides };
+  return { sql: publicSql, valkey, opener, serverKey: createMidtransKeyCache("production"), log: logs.log, lines: logs.lines, ...overrides };
 }
 
 /** The stub, whose injector delivers to the handler from one client IP. */
@@ -243,7 +243,7 @@ describe("bounded, server to server, fail closed", () => {
     let clock = 0;
     let opened = 0;
     const counting = { ...opener, openSecret: (...args: Parameters<typeof opener.openSecret>) => (opened++, opener.openSecret(...args)) };
-    const serverKey = createMidtransKeyCache(60_000, () => clock);
+    const serverKey = createMidtransKeyCache("production", 60_000, () => clock);
     const orderId = midtransId();
     expect((await handleMidtransNotification(deps({ serverKey, opener: counting }), post(signedBody(orderId)))).status).toBe(200);
     // Within the minute: no database at all for a well-shaped forgery.
@@ -266,7 +266,7 @@ describe("bounded, server to server, fail closed", () => {
     let clock = 0;
     let opened = 0;
     const counting = { ...opener, openSecret: (...args: Parameters<typeof opener.openSecret>) => (opened++, opener.openSecret(...args)) };
-    const serverKey = createMidtransKeyCache(60_000, () => clock);
+    const serverKey = createMidtransKeyCache("production", 60_000, () => clock);
     const forged = () => post({ ...signedBody(midtransId()), signature_key: "f".repeat(128) });
     expect((await handleMidtransNotification(deps({ serverKey, opener: counting }), forged())).status).toBe(401);
     expect(opened).toBe(1);

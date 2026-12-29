@@ -659,6 +659,15 @@ describe("criterion 3: Snap and MO", () => {
     }
   });
 
+  it("development mode pays in the sandbox even when the stored setting says production", async () => {
+    const shop = await createShop();
+    const deps = checkoutDeps({ mode: "development" });
+    await withSettings({ "midtrans.environment": "production" }, async () => {
+      await ok(await post(deps, shop, await checkoutBody(shop)));
+    });
+    expect(deps.stub.calls.map((call) => new URL(call.url).host)).toEqual(["app.sandbox.midtrans.com"]);
+  });
+
   it("uses the deployment's midtrans.environment (never a per-page setting): production without its key takes no order", async () => {
     const shop = await createShop();
     const deps = checkoutDeps();

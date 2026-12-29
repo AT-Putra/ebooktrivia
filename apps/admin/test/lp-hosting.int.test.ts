@@ -32,7 +32,7 @@ let ownerId = "";
 beforeAll(async () => {
   lpDir = await mkdtemp(join(tmpdir(), "ebt-lp-"));
   dataDir = await mkdtemp(join(tmpdir(), "ebt-lp-data-"));
-  settings = { domain: "example.test", dataDir, lpDir, pdfMaxBytes: 1024 * 1024, uploadMaxOpenSessions: 3, uploadMaxStagedBytes: 1024 * 1024 * 1024, sealer: null };
+  settings = { mode: "production", domain: "example.test", dataDir, lpDir, pdfMaxBytes: 1024 * 1024, uploadMaxOpenSessions: 3, uploadMaxStagedBytes: 1024 * 1024 * 1024, sealer: null };
   rt = newRuntime(undefined, settings);
   ownerId = (await createTestAdmin(rt, "owner")).userId;
 });
