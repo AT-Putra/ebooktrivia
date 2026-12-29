@@ -62,6 +62,8 @@ const SANDBOX_HOSTS = /^https:\/\/(?:app|api)\.sandbox\.midtrans\.com(?=\/)/;
 
 /** The payment port of the production worker. */
 export interface PaymentPort extends GatewayAccess {
+  /** The gateway checks of gateway-health.ts; without it none run. */
+  readonly probe?: { readonly fetch: HttpFetch; readonly mode: AppMode } | undefined;
   /** AC-D8 proactive WhatsApp delay when the admin setting delivery.wa_delay_seconds is missing (WORKER_WA_DELAY_MS; the SQL public.proactive_delay_ms). */
   readonly waDelayMs: number;
   /** When the nightly reconciliation is due (tests); default the system clock. */
@@ -79,5 +81,5 @@ export function paymentsFromEnv(env: Env, config: Pick<WorkerConfig, "dev" | "mi
   const stub = config.midtransStubUrl;
   const safeFetch = createSafeFetch(stub === null ? { allowHttp: config.dev.allowHttp, devAllowLoopback: config.dev.allowLoopback } : { allowHttp: true, devAllowLoopback: true });
   const fetch: HttpFetch = stub === null ? safeFetch : (url, init) => safeFetch(url.replace(SANDBOX_HOSTS, stub), init);
-  return { midtrans: midtransSource(opener, fetch, config.mode), duitku: duitkuSource(opener, fetch, config.mode), waDelayMs: config.waDelayMs, close: () => safeFetch.close() };
+  return { midtrans: midtransSource(opener, fetch, config.mode), duitku: duitkuSource(opener, fetch, config.mode), probe: { fetch, mode: config.mode }, waDelayMs: config.waDelayMs, close: () => safeFetch.close() };
 }

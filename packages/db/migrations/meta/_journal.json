@@ -211,6 +211,13 @@
       "when": 1798552164320,
       "tag": "0029_duitku",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798556240826,
+      "tag": "0030_gateway_health",
+      "breakpoints": true
     }
   ]
 }

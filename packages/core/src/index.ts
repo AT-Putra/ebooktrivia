@@ -30,6 +30,7 @@ export * from "./otp.ts";
 export * from "./owner-decision.ts";
 export * from "./payment.ts";
 export * from "./payment-gateway.ts";
+export * from "./gateway-health.ts";
 export * from "./phone.ts";
 export * from "./ranking.ts";
 export * from "./reports.ts";

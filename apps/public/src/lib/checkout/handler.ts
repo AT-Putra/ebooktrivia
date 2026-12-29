@@ -41,7 +41,7 @@ import {
   publishedLegal,
   visitBelongs,
 } from "./data.ts";
-import { definitelyNotCreated, type Gateway, openGateway } from "./gateways.ts";
+import { definitelyNotCreated, type Gateway, gatewaysFor } from "./gateways.ts";
 import { openOrder, type OrderRef, snapCreated, snapFailed, waitForUrl } from "./orders.ts";
 import { parseCheckoutRequest, sanitizeAttribution } from "./request.ts";
 
@@ -150,7 +150,9 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
       return errorResponse("validation", origin, { fields: { consent: "outdated" } });
     }
     // Before the Cap check: a deployment that cannot take orders never spends a buyer's token.
-    const gateway = await openGateway(deps, settings, lp.gateway);
+    const gateways = await gatewaysFor(deps, settings, lp.gateway);
+    // The console allows a page only a gateway with a key: one without is a mistake to be seen, not a reason to refuse the buyer.
+    if (!gateways.some((g) => g.name === lp.gateway)) log("error", "checkout.gateway_not_set_up", { gateway: lp.gateway });
 
     if (!(await deps.capFor(lp.id).verify(input.capToken))) {
       log("info", "checkout.refused", { reason: "captcha" });
@@ -170,10 +172,13 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
     const userAgent = request.headers.get("user-agent");
     const openInput = { lp, input, legal, attribution, visitId, ip, userAgent, expirySeconds: limits["orders.expiry_seconds"] };
 
-    // Two passes at most: a duplicate submit that waited for an in-flight attempt which then failed
-    // takes over the retry itself.
-    for (let pass = 0; pass < 2; pass++) {
-      const opened = await openOrder(deps.sql, openInput);
+    // One round per gateway, plus one wait per gateway: a duplicate submit that waited for an in-flight attempt which then failed takes over
+    // the retry itself, and a gateway that fails hands the same click to the other one (the buyer sees no error).
+    let next = 0;
+    let waits = 0;
+    for (;;) {
+      const gateway = gateways[next] ?? gateways[0];
+      const opened = await openOrder(deps.sql, { ...openInput, gateway: gateway.name });
       switch (opened.kind) {
         case "closed":
           log("info", "checkout.refused", { reason: "payment_window_too_short" });
@@ -182,21 +187,28 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
           log("info", "checkout.deduped", { orderId: opened.order.id });
           return success(opened.order, opened.redirectUrl, true, origin);
         case "in_flight": {
-          if (pass > 0) return errorResponse("unavailable", origin);
+          if (waits === gateways.length) return errorResponse("unavailable", origin);
+          waits++;
           log("info", "checkout.in_flight_wait", { orderId: opened.order.id, attempt: opened.n });
-          const waited = await waitForUrl(deps.sql, opened.order.id, { timeoutMs: deps.inFlightWaitMs ?? SNAP_TIMEOUT_MS + 2000, intervalMs: deps.pollIntervalMs ?? 200 });
+          const waited = await waitForUrl(deps.sql, opened.order.id, { timeoutMs: deps.inFlightWaitMs ?? SNAP_TIMEOUT_MS * gateways.length + 2000, intervalMs: deps.pollIntervalMs ?? 200 });
           if (waited.kind === "url") {
             log("info", "checkout.deduped", { orderId: opened.order.id, kind: "in_flight" });
             return success(opened.order, waited.redirectUrl, true, origin);
           }
           if (waited.kind === "timeout") return errorResponse("unavailable", origin);
+          // The gateway that just failed the other request is not asked again.
+          if (next + 1 < gateways.length) next++;
           continue;
         }
-        case "snap":
-          return await createSnap(deps, { gateway, lp, input: openInput.input, opened, origin, log });
+        case "snap": {
+          const response = await createSnap(deps, { gateway, lp, input: openInput.input, opened, origin, log });
+          if (response !== null) return response;
+          next++;
+          if (next === gateways.length) return errorResponse("gateway", origin);
+          log("warn", "checkout.fallback", { orderId: opened.order.id, attempt: opened.n, gateway: gateways[next]?.name ?? null });
+        }
       }
     }
-    return errorResponse("unavailable", origin);
   } catch (error) {
     const reason = isValkeyDown(error)
       ? "valkey_unavailable"
@@ -210,6 +222,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
   }
 }
 
+/** The answer for the buyer, or null when the gateway failed (recorded): the caller tries the other one. */
 async function createSnap(
   deps: CheckoutDeps,
   c: {
@@ -220,7 +233,7 @@ async function createSnap(
     readonly origin: string;
     readonly log: Logger;
   },
-): Promise<Response> {
+): Promise<Response | null> {
   const { order, n } = c.opened;
   const started = Date.now();
   let snap: { token: string; redirectUrl: string };
@@ -242,7 +255,7 @@ async function createSnap(
       c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
     });
     c.log("warn", "checkout.snap_failed", { orderId: order.id, attempt: n, gateway: c.gateway.name, code, ms: Date.now() - started }, error);
-    return errorResponse("gateway", c.origin);
+    return null;
   }
   if (!(await snapCreated(deps.sql, order, n, { ...snap, expiresAt: c.opened.snapExpiresAt }))) {
     c.log("warn", "checkout.snap_superseded", { orderId: order.id, attempt: n });

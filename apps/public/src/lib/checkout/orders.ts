@@ -64,6 +64,8 @@ export type OpenResult =
 
 export interface OpenOrderInput {
   readonly lp: LandingPage;
+  /** Where the attempt is made: the page's own gateway, or the other one when that failed. */
+  readonly gateway: PaymentGateway;
   readonly input: CheckoutInput;
   readonly legal: PublishedLegal;
   readonly attribution: Attribution;
@@ -164,7 +166,7 @@ async function openOrderTx(tx: Tx, o: OpenOrderInput): Promise<OpenResult> {
           UPDATE public.orders SET status = 'pending', snap_attempt_count = ${decision.n}, snap_redirect_url = NULL, snap_expires_at = NULL, updated_at = now()
            WHERE id = ${order.id} AND snap_attempt_count = ${decision.n - 1} AND snap_redirect_url IS NULL`;
         if (moved.count !== 1) throw new Error("the reused order changed under its row lock");
-        await insertAttempt(tx, order, decision.n, lp.gateway);
+        await insertAttempt(tx, order, decision.n, o.gateway);
         await recordConsents(tx, order.id, o);
         return { kind: "snap", order, n: decision.n, expiryMinutes: expiry.minutes, snapExpiresAt: expiry.expiresAt, reused: true };
       }
@@ -213,7 +215,7 @@ async function openOrderTx(tx: Tx, o: OpenOrderInput): Promise<OpenResult> {
   if (inserted === undefined) throw new Error("order insert returned no row");
   const order = refOf(inserted);
   await recordConsents(tx, order.id, o);
-  await insertAttempt(tx, order, 1, lp.gateway);
+  await insertAttempt(tx, order, 1, o.gateway);
   return { kind: "snap", order, n: 1, expiryMinutes: expiry.minutes, snapExpiresAt: expiry.expiresAt, reused: false };
 }
 

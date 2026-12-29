@@ -1,10 +1,11 @@
 // The two payment gateways behind one call: create a payment page for an attempt of an order. Which one an order uses is its landing
-// page's choice (landing_pages.gateway); the environment (sandbox or production) is the deployment's, one for both.
+// page's choice (landing_pages.gateway), and the other one when that is down or fails (Owner decision 2026-12-29); the environment
+// (sandbox or production) is the deployment's, one for both.
 import { createDuitkuInvoice, createSnapTransaction, DUITKU_ENDPOINTS, GatewayError, type HttpFetch, MIDTRANS_ENDPOINTS } from "@ebooktrivia/adapters";
-import type { MidtransMethod, PaymentGateway } from "@ebooktrivia/core";
+import { type MidtransMethod, PAYMENT_GATEWAYS, type PaymentGateway } from "@ebooktrivia/core";
 import type { SecretOpener } from "@ebooktrivia/crypto";
 import type { Sql } from "../db.ts";
-import { type CheckoutSettings, duitkuCredentials, midtransServerKey, SettingsUnavailable } from "./data.ts";
+import { type CheckoutSettings, duitkuCredentials, isServerKeyUnavailable, isSettingsUnavailable, midtransServerKey, SettingsUnavailable } from "./data.ts";
 
 export interface PaymentRequest {
   /** `{orders.public_id}-{n}`. */
@@ -84,6 +85,30 @@ export async function openGateway(deps: GatewayDeps, settings: Pick<CheckoutSett
         },
       ),
   };
+}
+
+/**
+ * The gateways a new order of a page may use, in the order to try them: the page's own, then the other one if this deployment has a key for
+ * it. One the worker found down (gateway-health.ts) goes last: it is still tried, because its check may be behind. A finding that is ten
+ * minutes old means that the worker does not run, and is ignored. Throws like openGateway when none is set up.
+ */
+export async function gatewaysFor(deps: GatewayDeps, settings: Pick<CheckoutSettings, "midtransEnvironment" | "enabledMethods">, chosen: PaymentGateway): Promise<readonly [Gateway, ...Gateway[]]> {
+  const down = new Set(
+    (await deps.sql<{ gateway: string }[]>`SELECT gateway FROM public.gateway_health WHERE status = 'down' AND checked_at > now() - interval '10 minutes'`).map((r) => r.gateway),
+  );
+  const opened: Gateway[] = [];
+  let missing: unknown;
+  for (const name of [chosen, ...PAYMENT_GATEWAYS.map((g) => g.code).filter((g) => g !== chosen)]) {
+    try {
+      opened.push(await openGateway(deps, settings, name));
+    } catch (error) {
+      if (!isSettingsUnavailable(error) && !isServerKeyUnavailable(error)) throw error;
+      if (name === chosen) missing = error;
+    }
+  }
+  const [first, ...rest] = opened.sort((a, b) => Number(down.has(a.name)) - Number(down.has(b.name)));
+  if (first === undefined) throw missing;
+  return [first, ...rest];
 }
 
 /**

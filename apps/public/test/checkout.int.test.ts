@@ -57,6 +57,7 @@ async function tx1Input(shop: Shop, phone: string): Promise<OpenOrderInput> {
   if (lp === undefined || legal === undefined) throw new Error("fixture");
   return {
     lp,
+    gateway: lp.gateway,
     // The buyer of checkoutBody (support.ts), so a checkout of the same phone is the same buyer (D1).
     input: { name: "Budi Santoso", phone: phone as IdMobileE164, email: "budi@example.test", capToken: "unused", consent: { terms: legal.terms.version, privacy: legal.privacy.version }, attribution: {}, visitId: null },
     legal,

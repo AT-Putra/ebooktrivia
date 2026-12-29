@@ -4,6 +4,7 @@ import { Card, CardDescription, CardTitle } from "@ebooktrivia/ui/components/car
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@ebooktrivia/ui/components/table";
 import { ActionForm } from "../../../../components/settings/action-form.tsx";
 import { PageHeading, SecretBadge, TextField } from "../../../../components/settings/fields.tsx";
+import { GatewayHealthBadge } from "../../../../components/settings/gateway-health.tsx";
 import { requireAdmin } from "../../../../lib/next/require-admin.ts";
 import { getRuntime } from "../../../../lib/next/runtime.ts";
 import { bpsToPercent, getMidtransSettings, MIDTRANS_ENVIRONMENTS, MIDTRANS_METHODS, serverKeyStatuses } from "../../../../lib/settings/midtrans.ts";
@@ -29,6 +30,7 @@ export default async function MidtransPage() {
           <Badge variant={settings.environment === "production" ? "success" : "warning"} data-testid="midtrans-env">
             {settings.environment === "production" ? "Production" : "Sandbox"}
           </Badge>
+          <GatewayHealthBadge sql={rt.sql} gateway="midtrans" />
         </div>
         {development ? (
           <CardDescription data-testid="midtrans-sandbox-lock">Development mode always uses the sandbox. No payment here is ever real.</CardDescription>

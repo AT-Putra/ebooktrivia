@@ -69,6 +69,7 @@ import { checkBackups, checkValkeyMemory, checkWalArchive } from "./ops-checks.t
 import { startValkeyFunctionLoader } from "./valkey-functions.ts";
 import { raiseAlert, runSweeps } from "./sweepers.ts";
 import { loadWorkerConfig, type WorkerConfig } from "./worker-config.ts";
+import { GATEWAY_PROBE_INTERVAL_MS, probeGateways } from "./gateway-health.ts";
 import { type PaymentPort, paymentsFromEnv } from "./midtrans-access.ts";
 import { createOwnerRequeryConsumer, OWNER_REQUERY_TOPIC } from "./owner-requery.ts";
 import { createPaymentNotificationConsumer, ORDER_PAID_TOPIC, PAYMENT_TOPIC } from "./payments.ts";
@@ -359,6 +360,15 @@ export async function startWorker(config: WorkerConfig, ports: WorkerPorts, log:
         return false;
       }),
     );
+    const { probe } = payments;
+    if (probe !== undefined) {
+      loops.push(
+        startLoop({ name: "gateway_health", intervalMs: GATEWAY_PROBE_INTERVAL_MS, log }, async () => {
+          await probeGateways({ sql, log, ...probe });
+          return false;
+        }),
+      );
+    }
   }
   log.info(
     {
