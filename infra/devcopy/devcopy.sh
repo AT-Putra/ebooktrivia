@@ -52,15 +52,20 @@ build() {
 # A sealing key pair per scope (base64url X25519), made here once: the development copy's own, so a secret sealed for production cannot be
 # opened here and the other way round. The private half goes to the process that needs it, the public half to those that seal.
 ensure_keys() {
-  local scope file=$ETC/scope-keys.env pem name
+  local scope file=$ETC/scope-keys.env pair name
   [[ -f $file ]] || put_file "$file" 600 root root </dev/null
   for scope in PAYMENT MESSAGING CONVERSIONS; do
     [[ -n $(env_value "$file" "SECRETS_${scope}_PRIVATE_KEY") ]] && continue
-    pem=$(openssl genpkey -algorithm X25519)
+    # shellcheck disable=SC2016 # JavaScript
+    # Made by the worker image's node, so the VM needs no openssl; the raw 32 bytes are the tail of each DER form.
+    pair=$(as_app podman run --rm --network none localhost/ebooktrivia/worker:dev node -e '
+      const { privateKey, publicKey } = require("node:crypto").generateKeyPairSync("x25519");
+      const raw = (key, type) => key.export({ format: "der", type }).subarray(-32).toString("base64url");
+      console.log(`${raw(privateKey, "pkcs8")} ${raw(publicKey, "spki")}`);' </dev/null)
+    [[ $pair =~ ^[A-Za-z0-9_-]{43}\ [A-Za-z0-9_-]{43}$ ]] || die "no key pair was made for $scope"
     {
       cat "$file"
-      printf 'SECRETS_%s_PRIVATE_KEY=%s\n' "$scope" "$(openssl pkey -outform DER <<<"$pem" | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=')"
-      printf 'SECRETS_%s_PUBLIC_KEY=%s\n' "$scope" "$(openssl pkey -pubout -outform DER <<<"$pem" | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+      printf 'SECRETS_%s_PRIVATE_KEY=%s\nSECRETS_%s_PUBLIC_KEY=%s\n' "$scope" "${pair% *}" "$scope" "${pair#* }"
     } >"$file.new"
     put_file "$file" 600 root root <"$file.new"
     rm -f "$file.new"
@@ -81,7 +86,6 @@ add_key() {
 config() {
   local name dir
   ensure_dir "$ETC" 750 root "$APP"
-  ensure_dir "$MAIN/caddy/sites" 750 root "$APP"
   for dir in /srv/lp-dev /srv/lp-dev-admin /srv/data-dev /srv/sdk-dev; do ensure_dir "$dir" 750 "$APP" "$APP"; done
   for dir in deliverables images question-images; do app_ensure_dir "/srv/data-dev/$dir" 750; done
   for name in public admin worker migrate internal valkey postgres; do
@@ -99,11 +103,7 @@ config() {
   put_file "$ETC/sync.env" 640 root "$APP" < <(printf '%s\n' "# Written by infra/devcopy/devcopy.sh: dev-sync (apps/worker/src/dev-sync.ts)." \
     "NODE_ENV=production" "LOG_LEVEL=info" "DOMAIN=$DEV_DOMAIN" "DEV_SYNC_SOURCE_URL=${reader:-postgres://ebt_devsync:$(random_hex)@postgres:5432/ebooktrivia}" \
     "DEV_SYNC_TARGET_URL=$(env_value "$ETC/migrate.env" DATABASE_URL)" "DEV_ACCESS_KEY=$(env_value "$ETC/public.env" DEV_ACCESS_KEY)")
-  put_file "$ETC/caddy.env" 640 root "$APP" < <(printf 'DEV_DOMAIN=%s\nDEV_WAHA_ALLOWED_CIDRS=%s\n' "$DEV_DOMAIN" "$CFG_WAHA_ALLOWED_CIDRS")
-  caddy_changed=$LAST_CHANGED
-  put_file "$MAIN/caddy/sites/dev.Caddyfile" 640 root "$APP" <"$HERE/dev.Caddyfile"
-  ((LAST_CHANGED)) && caddy_changed=1
-  if ! ((${EBT_PROVISION_SIM:-0})); then restorecon -RF "$MAIN/caddy" "$MAIN/postgres" "$MAIN/valkey"; fi
+  if ! ((${EBT_PROVISION_SIM:-0})); then restorecon -RF "$MAIN/postgres" "$MAIN/valkey"; fi
 }
 
 units() {
@@ -113,9 +113,22 @@ units() {
     name=$(basename "$file")
     app_put_file "$qdir/$name" 644 <"$file"
   done
+  user_systemctl daemon-reload
+}
+
+# The one process production shares, last: an installation that stops earlier leaves nothing for Caddy to pick up at its next start.
+caddy_files() {
+  local qdir
+  qdir=$(quadlet_dir)
+  ensure_dir "$MAIN/caddy/sites" 750 root "$APP"
+  put_file "$ETC/caddy.env" 640 root "$APP" < <(printf 'DEV_DOMAIN=%s\nDEV_WAHA_ALLOWED_CIDRS=%s\n' "$DEV_DOMAIN" "$CFG_WAHA_ALLOWED_CIDRS")
+  caddy_changed=$LAST_CHANGED
+  put_file "$MAIN/caddy/sites/dev.Caddyfile" 640 root "$APP" <"$HERE/dev.Caddyfile"
+  if ((LAST_CHANGED)); then caddy_changed=1; fi
   app_ensure_dir "$qdir/caddy.container.d" 700
   app_put_file "$qdir/caddy.container.d/50-devcopy.conf" 644 <"$HERE/files/caddy-devcopy.conf"
-  ((LAST_CHANGED)) && caddy_changed=1
+  if ((LAST_CHANGED)); then caddy_changed=1; fi
+  if ! ((${EBT_PROVISION_SIM:-0})); then restorecon -RF "$MAIN/caddy"; fi
   user_systemctl daemon-reload
 }
 
@@ -184,6 +197,7 @@ install_all() {
   # The marker dev-sync demands before it writes; production never has this row (GL-61).
   dev_psql -c "INSERT INTO public.app_settings (key, value) VALUES ('deployment.environment', '\"development\"') ON CONFLICT (key) DO NOTHING" </dev/null
   for unit in dev-valkey dev-worker dev-sync dev-public dev-admin; do start_and_wait "$unit"; done
+  caddy_files
   if ((caddy_changed)); then
     # Checked with the installed files before the one shared process is touched: a broken site file must not take production down.
     check_caddy
