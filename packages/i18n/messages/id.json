@@ -361,5 +361,14 @@
     "htmlIntro": "Link masuk {appName} kamu:",
     "htmlLink": "Masuk ke {appName}",
     "htmlNote": "Link ini berlaku 72 jam dan hanya bisa dipakai sekali. Link yang dikirim sebelumnya tidak berlaku lagi. Kalau kamu tidak memintanya, abaikan email ini."
+  },
+  "devGate": {
+    "pageTitle": "Mode pengembangan",
+    "intro": "Halaman ini hanya untuk orang yang diberi akses. Tidak ada pembayaran sungguhan di sini.",
+    "password": "Kata sandi",
+    "submit": "Masuk",
+    "wrong": "Kata sandi salah.",
+    "rateLimited": "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.",
+    "unavailable": "Halaman ini belum bisa dibuka. Coba lagi sebentar lagi."
   }
 }

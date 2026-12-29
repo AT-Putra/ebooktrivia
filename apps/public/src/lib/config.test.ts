@@ -18,6 +18,7 @@ describe("public config", () => {
     expect(loadPublicConfig(base)).toEqual({
       production: true,
       mode: "production",
+      devAccessKey: null,
       domain: "ebooktrivia.example.id",
       databaseUrl: base.DATABASE_URL_PUBLIC,
       valkey: { host: "10.89.1.5", port: 6379, db: 0, username: "public", password: "pw", tls: false },
@@ -38,7 +39,10 @@ describe("public config", () => {
   });
 
   it("is the development copy only when EBT_APP_MODE says so, and refuses a typo", () => {
-    expect(loadPublicConfig({ ...base, EBT_APP_MODE: "development" }).mode).toBe("development");
+    const key = "0d1c".repeat(16);
+    expect(loadPublicConfig({ ...base, EBT_APP_MODE: "development", DEV_ACCESS_KEY: key })).toMatchObject({ mode: "development", devAccessKey: Buffer.from(key, "hex") });
+    expect(() => loadPublicConfig({ ...base, EBT_APP_MODE: "development" })).toThrow(/DEV_ACCESS_KEY/);
+    expect(() => loadPublicConfig({ ...base, DEV_ACCESS_KEY: key })).toThrow(/development copy/);
     expect(() => loadPublicConfig({ ...base, EBT_APP_MODE: "dev" })).toThrow(PublicConfigError);
   });
 

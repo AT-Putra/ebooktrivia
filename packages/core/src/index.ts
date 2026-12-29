@@ -11,6 +11,7 @@ export * from "./paid-page.ts";
 export * from "./conversion-machine.ts";
 export * from "./conversions.ts";
 export * from "./delivery-machine.ts";
+export * from "./dev-access.ts";
 export * from "./delivery-opener.ts";
 export * from "./human-send.ts";
 export * from "./delivery-pool.ts";

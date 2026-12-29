@@ -361,5 +361,14 @@
     "htmlIntro": "Your {appName} sign-in link:",
     "htmlLink": "Sign in to {appName}",
     "htmlNote": "This link works for 72 hours and only once. The link sent before no longer works. If you did not ask for it, ignore this e-mail."
+  },
+  "devGate": {
+    "pageTitle": "Development mode",
+    "intro": "This page is only for people who were given access. No payment here is real.",
+    "password": "Password",
+    "submit": "Enter",
+    "wrong": "Wrong password.",
+    "rateLimited": "Too many attempts. Try again in a few minutes.",
+    "unavailable": "This page cannot be opened yet. Try again shortly."
   }
 }

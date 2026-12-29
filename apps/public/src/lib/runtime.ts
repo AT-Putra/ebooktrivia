@@ -9,6 +9,7 @@ import { type CheckoutDeps, SNAP_TIMEOUT_MS } from "./checkout/handler.ts";
 import { type Env, isPublicConfigError, loadPublicConfig, PublicConfigError } from "./config.ts";
 import { assertPublicLogin, createPublicSql } from "./db.ts";
 import { logEvent } from "./log.ts";
+import type { DevGateDeps } from "./dev-gate.ts";
 import type { OrderDeps } from "./order/handler.ts";
 import { CONFIG_BUCKET, createConfigCache, createTokenBuckets, type SdkRouteDeps } from "./sdk-routes.ts";
 import { createPlayAuth } from "./play/auth.ts";
@@ -38,6 +39,8 @@ export interface PublicRuntime {
    * checkout, Cap and the Midtrans webhook are unaffected; the start logs `play.disabled` with the reason.
    */
   readonly play: Omit<PlayDeps, "defer"> | null;
+  /** The shared-password gate of the development copy; null in production, where its routes answer 404. */
+  readonly devGate: DevGateDeps | null;
   readonly close: () => Promise<void>;
 }
 
@@ -126,6 +129,7 @@ export async function createRuntime(env: Env): Promise<PublicRuntime> {
     files: { valkey, domain: config.domain, dataDir: config.dataDir, key: fileUrlKeyFromEnv(env), log: logEvent },
     order: { sql, valkey, domain: config.domain, log: logEvent },
     play,
+    devGate: config.devAccessKey === null ? null : { sql, valkey, domain: config.domain, key: config.devAccessKey, log: logEvent },
     close,
   };
 }
