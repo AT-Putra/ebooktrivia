@@ -19,7 +19,7 @@
     "@ebooktrivia/i18n": "workspace:*",
     "@hono/node-server": "2.1.6",
     "bullmq": "6.7.5",
-    "hono": "4.13.17",
+    "hono": "4.13.26",
     "ioredis": "6.0.0",
     "pino": "10.4.0",
     "postgres": "4.1.0"

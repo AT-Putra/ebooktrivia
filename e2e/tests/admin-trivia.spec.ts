@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, expect, type Page, request, test } from "@playwright/test";
@@ -6,7 +7,7 @@ import { type AdminEnv, freshTotp, openConsoleNav, runAdminCli, startAdminEnv } 
 
 /**
  * US-018 (M5b) against the production build of apps/admin (`next start`, own database and port):
- *   - trivia editor: defaults from the program, CSV import with row-level errors (nothing written);
+ *   - trivia editor: defaults from the program, CSV import with row-level errors (nothing written), XLSX import (exceljs as bundled);
  *   - content lock: Staff see a set with attempts read-only; the Owner's action replayed with a Staff
  *     session is refused with the lock message and writes nothing, the image upload route answers 403;
  *   - the Owner's scoring override re-scores at once; it is blocked once the results snapshot exists;
@@ -60,6 +61,11 @@ const one = async <T>(rows: Promise<readonly T[]>): Promise<T> => {
   return row;
 };
 
+/** What this spec uses of exceljs (the admin app's dependency). */
+interface Workbook {
+  addWorksheet(name: string): { addRow(values: readonly unknown[]): unknown };
+  readonly xlsx: { writeBuffer(): Promise<ArrayBuffer> };
+}
 const csv = (name: string, body: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(body, "utf8") });
 
 let ownerContext: BrowserContext;
@@ -149,6 +155,17 @@ test("editor: a set and a question with the program's defaults; a CSV with bad r
     { points: 10, timer: 20 },
     { points: 10, timer: 20 },
     { points: 5, timer: 10 },
+  ]);
+  // The same file as a spreadsheet, with a number typed as a number: read by exceljs inside the production bundle.
+  const book = new (createRequire(new URL("../../apps/admin/package.json", import.meta.url))("exceljs") as { Workbook: new () => Workbook }).Workbook();
+  const sheet = book.addWorksheet("Soal");
+  sheet.addRow(HEADER.split(","));
+  sheet.addRow(["Tahun kemerdekaan?", 1945, 1950, null, null, 1, 15, 30, "Proklamasi"]);
+  const buffer = Buffer.from(await book.xlsx.writeBuffer());
+  await importCard.getByLabel("Questions file").setInputFiles({ name: "soal.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer });
+  await expect(importCard.getByRole("status")).toContainText("1 questions imported");
+  expect(await admin.sql`SELECT q.points, q.timer_seconds AS timer, o.label FROM questions q JOIN question_options o ON o.question_id = q.id AND o.is_correct WHERE q.set_id = ${setId} AND q.prompt = 'Tahun kemerdekaan?'`).toEqual([
+    { points: 15, timer: 30, label: "1945" },
   ]);
 });
 

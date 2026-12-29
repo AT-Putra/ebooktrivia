@@ -19,6 +19,10 @@ overrides:
   # check. exceljs only calls v4() without a buffer, but the fixed 11.1.1 (2026-04-29, still CommonJS, same {v4}) is
   # scoped to exceljs here. Approved by the lead 2026-11-22 (docs/versions.md).
   exceljs>uuid: "11.1.1"
+  # OSV GHSA-2756-j7rr-9464 (high): exceljs 4.4.0 asks for unzipper ^0.10.11, every version of which has the Zip Slip in its extract().
+  # exceljs uses unzipper only in its streaming reader, which nothing here calls, and never extracts; 0.12.5 (2026-06-21) keeps the
+  # Parse stream it needs. Approved by the Owner 2026-12-29 (docs/versions.md).
+  exceljs>unzipper: "0.12.5"
 allowBuilds:
   esbuild: true
   # bullmq -> msgpackr: optional native decoder; msgpackr falls back to pure JS, so no install script runs.
@@ -49,6 +53,3 @@ minimumReleaseAgeExclude:
   # @cap.js/widget 0.1.62 (US-019): the Owner approved this exemption on 2026-11-20. It was published
   # 2026-11-09, inside the 2-week window; it is self-hosted by the SDK build (packages/sdk).
   - "@cap.js/widget@0.1.62"
-  # cross-spawn 7.1.0 (OSV GHSA-ghv9-86vm-4v8m, critical; dev-only, through eslint, execa and other build tools, in no image): the
-  # only fixed release, published 2026-11-28, inside the 2-week window. The Owner approved this exemption on 2026-12-03.
-  - cross-spawn@7.1.0

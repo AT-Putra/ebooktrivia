@@ -1,4 +1,4 @@
-// The part of papaparse 5.7.0's API the question import uses (lib/settings/trivia-import.ts).
+// The part of papaparse 5.7.1's API the question import uses (lib/settings/trivia-import.ts).
 // papaparse ships no types and @types/papaparse is not a dependency of this repo; this declares
 // only the synchronous string parse with array rows, whole or row by row (`step`).
 declare module "papaparse" {

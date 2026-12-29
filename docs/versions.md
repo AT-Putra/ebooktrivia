@@ -30,11 +30,11 @@ Re-verify before adding a package in a later milestone; bump this table in the s
 | pino | 10.4.0 | apps (M3) |
 | @sentry/nextjs | 11.11.0 | apps → GlitchTip (M4) |
 | @node-rs/argon2 | 2.2.2 | admin auth (M5a) |
-| exceljs / papaparse | 4.4.0 / 5.7.0 | question import (M5b) |
+| exceljs / papaparse | 4.4.0 / 5.7.1 | question import (M5b) |
 | sharp | 0.35.5 | assets + uploads (M1, M2) |
 | next-intl | 4.14.9 | apps (M6/M9) |
 | @playwright/test | 1.65.0 | e2e (M1c), `e2e/` |
-| hono / @hono/node-server | 4.13.17 / 2.1.6 | infra/waha-mock, infra/midtrans-stub (M0c) |
+| hono / @hono/node-server | 4.13.26 / 2.1.6 | infra/waha-mock, infra/midtrans-stub (M0c) |
 
 ### Container images (dev stack, M0c)
 | Image | Version | Notes |
@@ -128,7 +128,7 @@ No new runtime third-party package. Both have the same coverage gate as core (`t
 |---|---|---|
 | bullmq | 6.7.5 | npm `latest` (published 2026-11-11T21:25Z). Younger than pnpm's minimum release age, so pnpm added it to `minimumReleaseAgeExclude` in pnpm-workspace.yaml. Its optional native decoder `msgpackr-extract` 3.0.7 is listed `false` in `allowBuilds` (no install script; msgpackr falls back to pure JS). Optional peers pg / redis / bullmq-otel unused (Redis backend only) |
 | ioredis | 6.0.0 | npm `latest`; BullMQ 6's peer, also the worker's Valkey health PING |
-| hono / @hono/node-server | 4.13.17 / 2.1.6 | internal process HTTP server (same pins as the stubs) |
+| hono / @hono/node-server | 4.13.26 / 2.1.6 | internal process HTTP server (same pins as the stubs) |
 | pino | 10.4.0 | JSON logs with key-based redaction at any depth (apps/worker/src/log.ts) |
 | postgres | 4.1.0 | same pin as packages/db |
 
@@ -194,7 +194,7 @@ Admin gates now also cover the settings: `apps/admin/test/settings.int.test.ts` 
 | Package | Version | Notes |
 |---|---|---|
 | exceljs | 4.4.0 | Planned for M5b (plan version pins); already in the lockfile as a devDependency of packages/uploads, now a runtime dependency of apps/admin. Reads the first worksheet of an imported XLSX, and only the canonical archive `inspectZip` returns (`apps/admin/src/lib/settings/trivia-import.ts`). Bundled into the admin server build. Its transitive `uuid` 8.3.2 is the one pnpm audit flags (2026-11-12 note above); the M4 audit gate carry-over now covers a production path |
-| papaparse | 5.7.0 | Planned for M5b. Published 2026-08-24; 5.7.1 (2026-11-11) is under the 2-week gate, so 5.7.0 is pinned. Parses imported CSV (delimiter detection). No types ship with it and `@types/papaparse` is not added: `apps/admin/src/types/papaparse.d.ts` declares the one call used |
+| papaparse | 5.7.1 | Planned for M5b. Published 2026-11-11 (5.7.0 until 2026-12-29: GHSA-2m3w-6mh6-8j3w). Parses imported CSV (delimiter detection). No types ship with it and `@types/papaparse` is not added: `apps/admin/src/types/papaparse.d.ts` declares the one call used |
 | fast-check | 4.10.2 (devDependency) | Same pin as packages/core (US-010 section above). Test-only: `apps/admin/test/rescore-oracle.int.test.ts` checks that SQL `public.score_answer` equals core `scoreAnswer` on random rules and answer facts |
 
 apps/admin now also loads the full `@ebooktrivia/uploads` entry (sharp 0.35.5, unchanged pin) in two modules only, `lib/settings/images.ts` (image re-encode) and `lib/settings/trivia-import.ts` (CSV / XLSX policy); `src/app/guards.test.ts` pins that list. Next.js keeps sharp external and traces its platform binary into the standalone output.
@@ -243,6 +243,8 @@ No new npm package. Scan tools run from their official images through Docker (Ow
 pnpm override (pnpm-workspace.yaml, lead-approved 2026-11-22): `exceljs>uuid: "11.1.1"`, scoped to exceljs. OSV GHSA-w5hq-g745-h8pq (GitHub severity: moderate): uuid 8.3.2's v3/v5/v6 do not bounds-check a caller's buffer. exceljs 4.4.0 only calls `v4()` without a buffer (not reachable), but 11.1.1 (2026-04-29) is fixed and still CommonJS with the same `{v4}` export (checked by a `require` through the exceljs path); the uploads and admin XLSX tests pass on it. The lockfile changed for uuid only.
 
 Security bumps (dependency-scan, Owner-approved 2026-12-03), lockfile only, all dev or build tools (eslint, execa, exceljs's unzipper, puppeteer/lighthouse), in no image: `cross-spawn` 7.0.6 -> 7.1.0 (GHSA-ghv9-86vm-4v8m; published 2026-11-28, under the 2-week gate, so `cross-spawn@7.1.0` is in `minimumReleaseAgeExclude`), `glob` 14.0.4 -> 14.0.6 (GHSA-qxr8-q827-836c), `minimatch` 11.0.5 -> 11.0.9 (GHSA-c859-jr93-m5j4, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75) and `ws` 8.22.2 -> 8.23.0 (GHSA-37g9-w4hg-h9qr). Resolved with `pnpm update -r cross-spawn glob minimatch ws --config.minimum-release-age=20160`: pnpm's own gate is shorter than 2 weeks, and without the flag it took the newer 7.1.2 / 14.0.7 / 11.0.10 / 8.23.1.
+
+Security bumps (dependency-scan, Owner-approved 2026-12-29), every new version past the 2-week gate: `hono` 4.13.17 -> 4.13.26 (GHSA-fchq-xxfc-3c5m; worker and the two stubs), `papaparse` 5.7.0 -> 5.7.1 (GHSA-2m3w-6mh6-8j3w, quadratic-time CSV parsing; the question import, already bounded to 2 MiB), and the scoped override `exceljs>unzipper: "0.12.5"` (GHSA-2756-j7rr-9464, Zip Slip in unzipper's extraction; exceljs asks for ^0.10.11, which has no fix). exceljs loads unzipper only for its streaming reader (`Parse`), which nothing here calls. unzipper 0.12 does not bundle (its S3 source requires `@aws-sdk/client-s3`), so `trivia-import.ts` imports exceljs/lib/doc/workbook.js and enums.js instead of the main entry: unzipper is no longer in the admin build at all. Lockfile only, dev tools: `cross-spawn` 7.1.0 -> 7.1.2 (GHSA-w3gc-668g-rf8f; the `minimumReleaseAgeExclude` entry of 7.1.0 is gone), `minimatch` 11.0.9 -> 11.0.13 (GHSA-3924-r96c-gp9w) and `vite` 8.3.6 -> 8.4.3 (GHSA-p4f5-76q4-ffq7). Resolved with `pnpm install --lockfile-only` and `pnpm update -r --depth 100 --lockfile-only cross-spawn vite minimatch`, both with `--config.minimum-release-age=20160`. unzipper 0.12.5 drops about 90 old transitive packages.
 
 Valkey ACL of `public` (US-031, lead-approved): `+eval` is replaced by `+fcall` (dev and production lines identical in grants: `-@all +ping +fcall +incr +pttl +pexpire +set`). The rate-limit script is now the worker-loaded FUNCTION library `ebt_public` (`ebt_rate_limit_v1`, `packages/adapters/src/valkey-functions.ts`; logic unchanged): FUNCTION LOAD is `@write @slow @scripting` in Valkey 9.1.3, so the existing worker grant can load it. New workspace subpaths: `@ebooktrivia/adapters/valkey-functions` (import-free) and `@ebooktrivia/test-support/valkey` (raw RESP loader for tests). docs/runbooks/security-scans.md section 4 has the start order and the naming rule.
 

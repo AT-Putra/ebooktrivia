@@ -31,7 +31,9 @@
 // neutralise them (upload policy caller contract).
 import { createHash } from "node:crypto";
 import { checkUpload, DEFAULT_UPLOAD_LIMITS, sniff, UploadRejected } from "@ebooktrivia/uploads";
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
+import enums from "exceljs/lib/doc/enums.js";
+import Workbook from "exceljs/lib/doc/workbook.js";
 import Papa from "papaparse";
 import { can } from "../policy.ts";
 import type { Sql } from "../db.ts";
@@ -121,7 +123,7 @@ type CellText = { readonly text: string } | { readonly problem: string };
 
 function cellText(cell: ExcelJS.Cell, column: string): CellText {
   const value = cell.value;
-  if (cell.type === ExcelJS.ValueType.Merge) return { problem: `${column} is part of merged cells (unmerge them)` };
+  if (cell.type === enums.ValueType.Merge) return { problem: `${column} is part of merged cells (unmerge them)` };
   if (value === null || value === undefined) return { text: "" };
   if (typeof value === "string") return { text: value };
   if (typeof value === "number") return { text: String(value) };
@@ -140,7 +142,7 @@ function cellText(cell: ExcelJS.Cell, column: string): CellText {
 }
 
 async function xlsxRows(canonical: Buffer): Promise<SheetRow[]> {
-  const workbook = new ExcelJS.Workbook();
+  const workbook = new Workbook();
   try {
     await workbook.xlsx.load(canonical as unknown as ArrayBuffer);
   } catch {
