@@ -43,6 +43,9 @@ export interface MidtransSettings {
   readonly fees: Readonly<Partial<Record<MidtransMethod, MethodFee>>>;
 }
 
+/** The deployment's environment, locked until the caller's transaction ends, so a switch cannot happen under a check that depends on it. */
+export const lockEnvironment = async (tx: Tx, mode: AppMode): Promise<MidtransEnvironment> => (await readSettings(tx, true, mode)).environment;
+
 const SETTING_FIELDS: Readonly<Record<string, FieldKind>> = { value: "value" };
 const KEY_PREFIX: Readonly<Record<MidtransEnvironment, RegExp>> = {
   sandbox: /^SB-Mid-server-[A-Za-z0-9_-]{8,120}$/,

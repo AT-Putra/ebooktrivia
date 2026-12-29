@@ -299,7 +299,7 @@ CREATE OR REPLACE TRIGGER report_touch_updated_at
   EXECUTE FUNCTION public.report_touch_updated_at();
 CREATE OR REPLACE TRIGGER report_touch_updated_at
   BEFORE UPDATE ON public.payments
-  FOR EACH ROW WHEN ((OLD.payment_type, OLD.settled_at, OLD.order_id, OLD.created_at) IS DISTINCT FROM (NEW.payment_type, NEW.settled_at, NEW.order_id, NEW.created_at))
+  FOR EACH ROW WHEN ((OLD.payment_type, OLD.fee_idr, OLD.settled_at, OLD.order_id, OLD.created_at) IS DISTINCT FROM (NEW.payment_type, NEW.fee_idr, NEW.settled_at, NEW.order_id, NEW.created_at))
   EXECUTE FUNCTION public.report_touch_updated_at();
 CREATE OR REPLACE TRIGGER report_touch_updated_at
   BEFORE UPDATE ON public.conversion_events

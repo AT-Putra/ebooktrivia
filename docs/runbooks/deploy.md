@@ -137,6 +137,10 @@ Record the drill in [drills.md](../drills.md) (D8).
 The first manifest finds `localhost/ebooktrivia/<c>:current` already there from the local build: the deploy notes their image ids, pulls the manifest's, retags, and a rollback goes back to the local
 build. There is no `previous` manifest after it (nothing to `rollback` to by manifest, only the automatic rollback to the ids). From the second deploy on, both exist.
 
+A release that changes `packages/sdk` also needs `sudo infra/provision/build-images.sh sdk` on the VM: the landing pages load the SDK from `/srv/sdk`, which no
+image holds. It refuses a changed SDK under an old version number. **Before a landing page is set to Duitku, the VM must serve SDK 1.0.1 or newer**: an older
+one refuses Duitku's payment page and shows the buyer an error after the order was made.
+
 ## 8. What was proven, and what is staging-only
 
 Proven locally (`infra/verify/local/deploy-sim.sh`, 0 failures: the vm-sim and stack-sim containers with the real images and a throwaway registry fixture, the deploy entered through the forced-command and

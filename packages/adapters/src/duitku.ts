@@ -128,10 +128,10 @@ export async function createDuitkuInvoice(cfg: DuitkuConfig, input: DuitkuInvoic
   return { reference, paymentUrl };
 }
 
-/** An amount as Duitku writes it: a number, "50000" or "50000.00". */
+/** An amount as Duitku writes it: a number, "50000" or "50000.00" (any number of decimals). */
 function amountOf(value: unknown): { readonly whole: string; readonly cents: boolean } | undefined {
   const text = typeof value === "number" ? String(value) : value;
-  const m = typeof text === "string" ? /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(text) : null;
+  const m = typeof text === "string" ? /^(\d{1,15})(?:\.(\d+))?$/.exec(text) : null;
   return m?.[1] === undefined ? undefined : { whole: m[1], cents: Number(m[2] ?? 0) > 0 };
 }
 
@@ -149,7 +149,7 @@ export async function getDuitkuStatus(cfg: DuitkuConfig, merchantOrderId: string
   const code = stringField(json, "statusCode");
   const transactionStatus = code === undefined ? undefined : TRANSACTION_STATUS[code];
   const amount = amountOf(json["amount"]);
-  if (transactionStatus === undefined || amount === undefined) throw new DuitkuError("bad_response", "status check: a known statusCode or the amount is missing");
+  if (transactionStatus === undefined || (code === "00" && amount === undefined)) throw new DuitkuError("bad_response", "status check: a known statusCode, or the amount of a payment, is missing");
   if (stringField(json, "merchantOrderId") !== merchantOrderId) throw new DuitkuError("bad_response", "status check: the answer is for another order");
   const fee = amountOf(json["fee"]);
   return {
@@ -157,7 +157,8 @@ export async function getDuitkuStatus(cfg: DuitkuConfig, merchantOrderId: string
     // The paid predicate wants Midtrans' "200": here it says that Duitku answered 00 for this order.
     statusCode: code === "00" ? "200" : "201",
     // An amount with cents can never equal a rupiah price: kept, so it goes to review instead of being rounded into a match.
-    grossAmount: amount.cents ? String(json["amount"]) : `${amount.whole}.00`,
+    // One that is not paid may come without an amount: then none is recorded.
+    grossAmount: amount === undefined ? "" : amount.cents ? String(json["amount"]) : `${amount.whole}.00`,
     transactionStatus,
     fraudStatus: undefined,
     transactionId: stringField(json, "reference"),
@@ -166,7 +167,8 @@ export async function getDuitkuStatus(cfg: DuitkuConfig, merchantOrderId: string
     // Duitku takes rupiah only, and says no currency.
     currency: "IDR",
     transactionTime: undefined,
-    feeIdr: fee === undefined ? undefined : Number(fee.whole) + (fee.cents ? 1 : 0),
+    // Rounded up. Zero is "not told": no payment is free, and the report then says that the fee is missing.
+    feeIdr: fee === undefined ? undefined : Number(fee.whole) + (fee.cents ? 1 : 0) || undefined,
   };
 }
 

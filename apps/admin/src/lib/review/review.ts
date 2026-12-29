@@ -34,6 +34,7 @@ export interface ReviewPayment {
 
 export interface ReviewAttempt {
   readonly n: number;
+  readonly gateway: string;
   readonly midtransOrderId: string;
   /** Our Snap bookkeeping: requested / created / failed. */
   readonly snapStatus: string;
@@ -150,8 +151,8 @@ export async function loadReviewQueue(sql: Sql): Promise<{ readonly total: numbe
   if (rows.length === 0) return { total, orders: [] };
   const ids = rows.map((r) => r.id);
   const [attempts, payments, audits, alerts, findings, requeries] = await Promise.all([
-    sql<{ order_id: string; n: number; midtrans_order_id: string; status: string; gateway_status: string | null; gateway_fraud_status: string | null; gateway_checked_at: Date | null }[]>`
-      SELECT order_id, n, midtrans_order_id, status, gateway_status, gateway_fraud_status, gateway_checked_at
+    sql<{ order_id: string; n: number; gateway: string; midtrans_order_id: string; status: string; gateway_status: string | null; gateway_fraud_status: string | null; gateway_checked_at: Date | null }[]>`
+      SELECT order_id, n, gateway, midtrans_order_id, status, gateway_status, gateway_fraud_status, gateway_checked_at
         FROM public.midtrans_attempts WHERE order_id = ANY(${ids}::uuid[]) ORDER BY order_id, n`,
     sql<{ order_id: string; n: number | null; transaction_status: string; fraud_status: string | null; payment_type: string | null; gross: string; settled_at: Date | null; updated_at: Date }[]>`
       SELECT p.order_id, a.n, p.transaction_status, p.fraud_status, p.payment_type, p.gross_amount_idr::text AS gross, p.settled_at, p.updated_at
@@ -211,6 +212,7 @@ export async function loadReviewQueue(sql: Sql): Promise<{ readonly total: numbe
         .filter((a) => a.order_id === r.id)
         .map((a) => ({
           n: a.n,
+          gateway: a.gateway,
           midtransOrderId: a.midtrans_order_id,
           snapStatus: a.status,
           gatewayStatus: a.gateway_status,

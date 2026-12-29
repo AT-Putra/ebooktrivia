@@ -44,10 +44,11 @@ export function createOwnerRequeryConsumer(deps: PaymentDeps): OutboxConsumer {
       const openGateway = gatewayStatuses(deps, sql);
       const answers: { attempt: AttemptRef; status: MidtransStatus; requeriedAt: Date }[] = [];
       for (const a of attempts) {
+        const ask = await openGateway(a.gateway);
         const requeriedAt = await requeryInstant(sql, deps.clock);
         let status: MidtransStatus | undefined;
         try {
-          status = await (await openGateway(a.gateway))(a.midtrans_order_id);
+          status = await ask(a.midtrans_order_id);
         } catch (error) {
           // The stored error names the code only (no Midtrans id or payload: outbox last_error).
           throw new Error(`payment status re-query failed (${error instanceof GatewayError ? error.code : "error"})`, { cause: error });

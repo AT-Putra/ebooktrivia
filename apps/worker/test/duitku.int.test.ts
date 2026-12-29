@@ -28,6 +28,7 @@ function duitku(status: Record<string, unknown>, asked: string[] = []): DuitkuSo
       },
     });
 }
+const unknownOrder: DuitkuSource = async (db) => ({ ...(await duitku({})(db)), fetch: () => Promise.resolve(new Response("", { status: 404 })) });
 async function duitkuOrder(options: Parameters<typeof createOrder>[1] = {}): Promise<Order> {
   const order = await createOrder(shop, options);
   await sql`UPDATE midtrans_attempts SET gateway = 'duitku' WHERE order_id = ${order.id}`;
@@ -75,6 +76,18 @@ describe("a Duitku notification", () => {
   });
 });
 
+describe("an answer of Duitku we cannot use", () => {
+  it("is told to the Owner at once: a paid buyer is waiting", async () => {
+    const alerts = async (): Promise<number> => (await sql`SELECT 1 FROM alerts WHERE dedupe_key = 'payment_requery_misconfigured'`).length;
+    for (const source of [duitku({ amount: "lots" }), unknownOrder]) {
+      await sql`DELETE FROM alerts WHERE dedupe_key = 'payment_requery_misconfigured'`;
+      await expect(processed(await duitkuOrder(), source)).rejects.toThrow(/re-query/);
+      expect(await alerts()).toBe(1);
+    }
+    await sql`DELETE FROM alerts WHERE dedupe_key = 'payment_requery_misconfigured'`;
+  });
+});
+
 describe("the nightly reconciliation", () => {
   it("finds a Duitku payment whose callback never came", async () => {
     const order = await duitkuOrder();
@@ -90,5 +103,31 @@ describe("the nightly reconciliation", () => {
     await reconcile({ sql: workerSql, midtrans, duitku: source, log: silentLog, waDelayMs: WA_DELAY_MS }, { id: run.id, runDate: "2031-03-01" });
     expect(await statusOf(order)).toBe("paid");
     expect(await sql`SELECT kind FROM payment_reconciliation_findings WHERE run_id = ${run.id} AND order_id = ${order.id}`).toEqual([{ kind: "settled_not_paid" }]);
+  });
+
+  it("checks every Midtrans order although Duitku has no key or keeps failing, then fails so that it is repeated", async () => {
+    const failingDuitku: DuitkuSource = async (db) => ({ ...(await duitku({})(db)), fetch: () => Promise.resolve(Response.json({}, { status: 503 })) });
+    const noKey: DuitkuSource = () => Promise.reject(new Error("the payment gateway key is unavailable (missing)"));
+    for (const [i, [source, message]] of ([[noKey, /key is unavailable/], [failingDuitku, /stopped asking Duitku after 2/]] as const).entries()) {
+      // Two Duitku orders first, a Midtrans order after them.
+      for (let n = 0; n < 2; n++) await duitkuOrder();
+      const late = await createOrder(shop);
+      const asked: string[] = [];
+      const midtrans: MidtransSource = () =>
+        Promise.resolve({
+          serverKey: "k",
+          snapBaseUrl: "https://app.sandbox.midtrans.com",
+          apiBaseUrl: "https://api.sandbox.midtrans.com",
+          fetch: (url) => {
+            asked.push(url);
+            return Promise.resolve(Response.json({ status_code: "404" }, { status: 404 }));
+          },
+        });
+      const day = `2031-04-0${String(i + 1)}`;
+      const run = first(await sql<{ id: string }[]>`INSERT INTO payment_reconciliation_runs (run_date) VALUES (${day}) RETURNING id`);
+      await expect(reconcile({ sql: workerSql, midtrans, duitku: source, log: silentLog, waDelayMs: WA_DELAY_MS, maxConsecutiveErrors: 2 }, { id: run.id, runDate: day })).rejects.toThrow(message);
+      expect(asked.some((url) => url.includes(late.midtransId(1)))).toBe(true);
+      expect(first(await sql<{ finished: boolean }[]>`SELECT finished_at IS NOT NULL AS finished FROM payment_reconciliation_runs WHERE id = ${run.id}`).finished).toBe(false);
+    }
   });
 });

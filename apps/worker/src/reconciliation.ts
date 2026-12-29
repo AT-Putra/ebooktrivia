@@ -28,6 +28,7 @@ import { confirmSettlement, GatewayError, type MidtransStatus } from "@ebooktriv
 import {
   type CheckedAttempt,
   decisionCoversReconciliation,
+  gatewayLabel,
   type OrderStatus,
   type PaymentGateway,
   RECONCILE_WINDOW_DAYS,
@@ -71,11 +72,11 @@ export interface ReconcileSummary {
   readonly errors: number;
 }
 
-/** The run stopped after too many failed re-queries in a row. */
+/** A gateway was not asked any further after too many failed re-queries in a row. */
 export class ReconcileAborted extends Error {
   readonly errors: number;
-  constructor(errors: number) {
-    super(`payment reconciliation stopped after ${String(errors)} failed Midtrans re-queries in a row`);
+  constructor(gateway: PaymentGateway, errors: number) {
+    super(`payment reconciliation stopped asking ${gatewayLabel(gateway)} after ${String(errors)} failed re-queries in a row`);
     this.name = "ReconcileAborted";
     this.errors = errors;
   }
@@ -115,8 +116,8 @@ export async function reconcileIfDue(deps: ReconcileDeps): Promise<ReconcileSumm
       severity: "critical",
       dedupeKey: `${aborted ? "reconciliation_aborted" : "reconciliation_failed"}:${day}`,
       message: aborted
-        ? "the nightly payment reconciliation stopped: the payment gateway keeps failing (brownout); it is retried later"
-        : "the nightly payment reconciliation could not run (a gateway key or the database); it is retried",
+        ? "the nightly payment reconciliation is incomplete: a payment gateway keeps failing (brownout); the other gateway was checked; it is retried later"
+        : "the nightly payment reconciliation is incomplete (a gateway key is missing, or the database failed); it is retried",
       payload: { run_date: day, ...(aborted ? { consecutive_errors: error.errors } : {}) },
     }).catch((alertError: unknown) => {
       deps.log.error({ err: alertError }, "reconciliation failure alert could not be raised");
@@ -143,7 +144,10 @@ export async function reconcile(deps: ReconcileDeps, run: { readonly id: string;
   let attemptsChecked = 0;
   let findings = 0;
   let errors = 0;
-  let consecutive = 0;
+  // Per gateway: failed re-queries in a row, and why it is not asked any more in this run. Trouble at one gateway must not leave the other
+  // one's payments unchecked: the run goes on without it and fails at the end, so it is claimed again.
+  const failing = new Map<PaymentGateway, number>();
+  const stopped = new Map<PaymentGateway, unknown>();
   const progress = (finished: boolean) => sql`
     UPDATE public.payment_reconciliation_runs
        SET heartbeat_at = now(), attempts_checked = ${attemptsChecked}, findings = ${findings}, errors = ${errors},
@@ -158,30 +162,38 @@ export async function reconcile(deps: ReconcileDeps, run: { readonly id: string;
     let incomplete = false;
     for (const a of attempts) {
       const attempt: AttemptRef = { id: a.id, orderId, n: a.n, midtransOrderId: a.midtrans_order_id };
-      // Outside the try: a gateway whose key is missing stops the run (it is retried), it is not a finding of each attempt.
-      const ask = await openGateway(a.gateway);
+      // A key that is missing or unreadable is not a finding of each attempt.
+      const ask = stopped.has(a.gateway)
+        ? undefined
+        : await openGateway(a.gateway).catch((error: unknown) => {
+            stopped.set(a.gateway, error);
+            return undefined;
+          });
+      if (ask === undefined) {
+        incomplete = true;
+        continue;
+      }
       const requeriedAt = await requeryInstant(sql, deps.clock);
       try {
         checked.push({ attempt, status: await ask(a.midtrans_order_id), requeriedAt });
         attemptsChecked++;
-        consecutive = 0;
+        failing.set(a.gateway, 0);
       } catch (error) {
         errors++;
         incomplete = true;
         log.warn({ orderId, attempt: a.n, err: error }, "reconciliation re-query failed; attempt not checked");
         // Code review r2: only a retryable failure is a sign of a brownout, and a refused server key is
         // one for every attempt alike; any other permanent failure is a finding of its attempt.
-        if (error instanceof GatewayError && (error.retryable || error.code === "unauthorized")) consecutive++;
+        if (error instanceof GatewayError && (error.retryable || error.code === "unauthorized")) failing.set(a.gateway, (failing.get(a.gateway) ?? 0) + 1);
         else {
-          consecutive = 0;
+          failing.set(a.gateway, 0);
           refused.push({ n: a.n, code: error instanceof GatewayError ? error.code : "error" });
         }
-        if (consecutive >= maxConsecutive) {
-          await progress(false).catch(() => undefined);
-          throw new ReconcileAborted(consecutive);
-        }
+        const inARow = failing.get(a.gateway) ?? 0;
+        if (inARow >= maxConsecutive) stopped.set(a.gateway, new ReconcileAborted(a.gateway, inARow));
       }
     }
+    if (checked.length + refused.length === 0) continue;
     try {
       findings += await report(sql, run, orderId, checked, refused, incomplete);
       await sql.begin(async (tx) => {
@@ -195,13 +207,17 @@ export async function reconcile(deps: ReconcileDeps, run: { readonly id: string;
       log.error({ orderId, err: error }, "reconciliation of one order failed; the run goes on");
     }
   }
+  if (stopped.size > 0) {
+    await progress(false).catch(() => undefined);
+    throw [...stopped.values()][0];
+  }
   await progress(true);
   if (errors > 0) {
     await raiseAlert(sql, {
       kind: "reconciliation_incomplete",
       severity: "warning",
       dedupeKey: `reconciliation_incomplete:${run.runDate}`,
-      message: `the nightly Midtrans reconciliation could not check ${String(errors)} attempt(s) or order(s); they are checked again next night`,
+      message: `the nightly payment reconciliation could not check ${String(errors)} attempt(s) or order(s); they are checked again next night`,
       payload: { run_date: run.runDate, errors },
     });
   }

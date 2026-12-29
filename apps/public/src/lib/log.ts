@@ -7,7 +7,7 @@
 export type LogFields = Readonly<Record<string, string | number | boolean | null>>;
 export type Level = "info" | "warn" | "error";
 
-const ALLOWED_FIELDS = new Set(["requestId", "route", "lpKey", "orderId", "attempt", "outcome", "reason", "status", "count", "kind", "code", "ms", "detail"]);
+const ALLOWED_FIELDS = new Set(["requestId", "route", "lpKey", "orderId", "attempt", "outcome", "reason", "status", "count", "kind", "code", "ms", "detail", "gateway"]);
 
 const EMAIL = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g;
 const TOKEN = /[A-Za-z0-9_+/=.-]{16,}/g;

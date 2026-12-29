@@ -5,7 +5,7 @@ import { duitkuCredentialsSecret, type HttpFetch } from "@ebooktrivia/adapters";
 import type { SdkCheckoutResponse } from "@ebooktrivia/core/sdk-contract";
 import { createSecretOpener, createSecretSealer, generateScopeKeyPair } from "@ebooktrivia/crypto";
 import { SECRET_NAMES } from "@ebooktrivia/db/secrets";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDuitkuKeyCache } from "../src/lib/checkout/data.ts";
 import { type CheckoutDeps, handleCheckout } from "../src/lib/checkout/handler.ts";
 import { handleDuitkuCallback } from "../src/lib/webhooks/duitku.ts";
@@ -23,6 +23,8 @@ async function saveCredentials(environment: "sandbox" | "production", plaintext:
     INSERT INTO public.settings_secrets (id, scope, name, adnet_id, bound_host, ciphertext, nonce, sealed_dek, key_id, last4)
     VALUES (${s.id}, ${s.scope}, ${s.name}, ${s.adnetId}, ${s.boundHost}, ${s.ciphertext}, ${s.nonce}, ${s.sealedDek}, ${s.keyId}, ${s.last4})`;
 }
+// The database is shared with the other test files, which expect one payment secret.
+afterAll(() => root`DELETE FROM public.settings_secrets WHERE name = ${SECRET_NAMES.duitkuCredentials("sandbox")}`);
 beforeAll(() => saveCredentials("sandbox", duitkuCredentialsSecret({ merchantCode: CODE, apiKey: KEY })));
 
 interface Call {

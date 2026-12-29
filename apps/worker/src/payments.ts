@@ -64,7 +64,7 @@
 // only (paid_effects_guard). Replays and races therefore cannot double anything, even past this code.
 // FOLLOW-UP US-024 / US-025 (binding): the delivery and conversion consumers check at claim time that
 // orders.status = 'paid', so nothing goes out for an order refunded or in review meanwhile.
-import { confirmSettlement, type DuitkuConfig, GatewayError, getDuitkuStatus, getTransactionStatus, type MidtransConfig, type MidtransStatus } from "@ebooktrivia/adapters";
+import { confirmSettlement, type DuitkuConfig, DuitkuError, GatewayError, getDuitkuStatus, getTransactionStatus, type MidtransConfig, type MidtransStatus } from "@ebooktrivia/adapters";
 import {
   attemptContext,
   decidePayment,
@@ -441,7 +441,9 @@ interface InboxRow {
 }
 
 /** A failure that is not transient: the server key is refused, or the answer's signature is wrong. */
-const misconfigured = (error: unknown): boolean => error instanceof GatewayError && (error.code === "unauthorized" || error.code === "bad_signature");
+// For Duitku also an answer we cannot read or a refusal: its status answers are not signed and not recorded yet, and a paid buyer is waiting.
+const misconfigured = (error: unknown): boolean =>
+  error instanceof GatewayError && (error.code === "unauthorized" || error.code === "bad_signature" || (error instanceof DuitkuError && !error.retryable));
 
 export function createPaymentNotificationConsumer(deps: PaymentDeps): OutboxConsumer {
   const { sql } = deps;
@@ -487,7 +489,8 @@ export function createPaymentNotificationConsumer(deps: PaymentDeps): OutboxCons
       }
       if (status === undefined) {
         // A signed notification proves the transaction exists: a 404 is a lag on Midtrans' side. Retry.
-        await failed("not_found", undefined);
+        // Duitku has just told us, signed, that this order is paid: "unknown" then means the merchant code or the project is not the callback's.
+        await failed("not_found", note.gateway === "duitku" && note.transaction_status === "settlement" ? new DuitkuError("rejected", "Duitku does not know an order it called paid") : undefined);
         throw new Error("payment status re-query found no transaction yet");
       }
       if (status.transactionStatus === "pending" && MONEY_LABELS.includes(note.transaction_status)) {

@@ -86,4 +86,31 @@ describe("the gateway of a landing page", () => {
     await as(() => clearDuitkuCredentials(rt.sql, settings, "production"));
     expect((await duitkuStatus(rt.sql, "production")).set).toBe(false);
   });
+
+  it("is checked again when the page is switched on, and against Duitku's minimum price", async () => {
+    const id = await page("Halaman Mati");
+    await save("sandbox");
+    await use(id, "duitku");
+    await as(() => updateLandingPageSettings(rt.sql, "production", id, { programId, gateway: "duitku", active: false, adnetIds: [] }));
+    await as(() => clearDuitkuCredentials(rt.sql, settings, "sandbox"));
+    await expect(use(id, "duitku")).rejects.toThrow(/Save Duitku's sandbox/);
+    await save("sandbox");
+    await root`UPDATE products SET price_idr = 9999 WHERE id = (SELECT product_id FROM programs WHERE id = ${programId})`;
+    await expect(use(id, "duitku")).rejects.toThrow(/from Rp 10\.000/);
+    await root`UPDATE products SET price_idr = 49000 WHERE id = (SELECT product_id FROM programs WHERE id = ${programId})`;
+  });
+
+  it("keeps the key while recent orders still have to be checked at Duitku", async () => {
+    const id = await page("Halaman Lama");
+    await save("sandbox");
+    const publicId = `dk${suffix()}${suffix()}${suffix()}`.slice(0, 22);
+    const [order] = await root<{ id: string }[]>`
+      INSERT INTO orders (public_id, order_code, landing_page_id, program_id, product_id, buyer_name, buyer_phone, buyer_email, buyer_key, amount_idr, expires_at)
+      SELECT ${publicId}, ${Array.from({ length: 10 }, () => "0123456789ABCDEFGHJKMNPQRSTVWXYZ".charAt(Math.floor(Math.random() * 32))).join("")}, ${id}, p.id, p.product_id, 'B', '+6281234567801', 'b@example.test', ${Buffer.alloc(32, 3)}, 49000, now() + interval '1 hour' FROM programs p WHERE p.id = ${programId} RETURNING id`;
+    await root`INSERT INTO midtrans_attempts (order_id, n, midtrans_order_id, gateway) VALUES (${order?.id ?? ""}, 1, ${`${publicId}-1`}, 'duitku')`;
+    await expect(as(() => clearDuitkuCredentials(rt.sql, settings, "sandbox"))).rejects.toThrow(/last 7 days/);
+    await root`UPDATE midtrans_attempts SET created_at = now() - interval '8 days' WHERE order_id = ${order?.id ?? ""}`;
+    await as(() => clearDuitkuCredentials(rt.sql, settings, "sandbox"));
+    expect((await duitkuStatus(rt.sql, "sandbox")).set).toBe(false);
+  });
 });

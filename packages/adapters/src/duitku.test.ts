@@ -125,15 +125,17 @@ describe("getDuitkuStatus", () => {
       return status === undefined ? undefined : confirmSettlement(status, expected);
     };
     expect(await verdict({ amount: 49_000 })).toEqual({ kind: "paid" });
+    expect(await verdict({ amount: "49000.0000" })).toEqual({ kind: "paid" });
+    expect(await verdict({ statusCode: "01", amount: undefined })).toEqual({ kind: "not_settled", transactionStatus: "pending" });
     expect(await verdict({ amount: "4900" })).toEqual({ kind: "review", reason: "amount_mismatch" });
     expect(await verdict({ amount: "49000.50" })).toEqual({ kind: "review", reason: "amount_mismatch" });
     expect(await verdict({ statusCode: "01" })).toEqual({ kind: "not_settled", transactionStatus: "pending" });
     expect(await verdict({ statusCode: "02" })).toEqual({ kind: "not_settled", transactionStatus: "expire" });
   });
 
-  it("rounds the fee up to whole rupiah and leaves an absent one open", async () => {
+  it("rounds the fee up to whole rupiah and leaves an absent or a zero one open", async () => {
     const fee = async (value: unknown) => (await getDuitkuStatus(gateway(200, { ...answer, fee: value }).cfg, ORDER))?.feeIdr;
-    expect([await fee("350.01"), await fee(0), await fee(undefined), await fee("-5")]).toEqual([351, 0, undefined, undefined]);
+    expect([await fee("350.01"), await fee(0), await fee(undefined), await fee("-5")]).toEqual([351, undefined, undefined, undefined]);
   });
 
   it("refuses an answer it cannot trust, and says when Duitku does not know the order", async () => {
@@ -141,6 +143,7 @@ describe("getDuitkuStatus", () => {
     expect(await codeOf(getDuitkuStatus(gateway(200, { ...answer, merchantOrderId: "other-1" }).cfg, ORDER))).toBe("bad_response");
     expect(await codeOf(getDuitkuStatus(gateway(200, { ...answer, statusCode: "77" }).cfg, ORDER))).toBe("bad_response");
     expect(await codeOf(getDuitkuStatus(gateway(200, { ...answer, amount: "lots" }).cfg, ORDER))).toBe("bad_response");
+    expect(await codeOf(getDuitkuStatus(gateway(200, { ...answer, amount: undefined }).cfg, ORDER))).toBe("bad_response");
     expect(await codeOf(getDuitkuStatus(gateway(500, {}).cfg, ORDER))).toBe("unavailable retry");
     await expect(getDuitkuStatus(gateway(200, answer).cfg, "../x")).rejects.toThrow(RangeError);
   });

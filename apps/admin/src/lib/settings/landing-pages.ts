@@ -10,10 +10,9 @@ import { type AppMode, type PaymentGateway, SDK_PATTERNS } from "@ebooktrivia/co
 import { type FieldKind, type Tx, withAudit } from "../audit.ts";
 import type { Sql } from "../db.ts";
 import { auditedChange } from "./audited.ts";
-import { duitkuStatus } from "./duitku.ts";
+import { requireDuitku } from "./duitku.ts";
 import { InvalidInput, singleLine } from "./fields.ts";
 import { checkLpDomain, LP_DOMAIN_MESSAGES } from "./lp-domains.ts";
-import { getMidtransSettings } from "./midtrans.ts";
 
 const LP_FIELDS: Readonly<Record<string, FieldKind>> = { name: "value", program_id: "value", active: "value", gateway: "value", adnet_ids: "value", lp_key: "value" };
 const PIXEL_FIELDS: Readonly<Record<string, FieldKind>> = { meta: "value", tiktok: "value", gtag: "value", gtag_label: "value" };
@@ -111,10 +110,7 @@ export async function updateLandingPageSettings(
         const [orders] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM public.orders WHERE landing_page_id = ${id}`;
         if ((orders?.n ?? 0) > 0) throw new InvalidInput("This landing page has orders, so its program cannot change. Create a new landing page instead.");
       }
-      if (input.gateway === "duitku" && input.gateway !== before.gateway) {
-        const { environment } = await getMidtransSettings(sql, mode);
-        if (!(await duitkuStatus(tx, environment)).set) throw new InvalidInput(`Save Duitku's ${environment} merchant code and API key before a landing page uses it.`);
-      }
+      if (input.gateway === "duitku" && (input.active || before.gateway !== "duitku")) await requireDuitku(tx, mode, input.programId);
       const adnetsBefore = (await tx<{ adnet_id: string }[]>`SELECT adnet_id FROM public.landing_page_adnets WHERE landing_page_id = ${id} ORDER BY adnet_id`).map((r) => r.adnet_id);
       const adnetIds = [...new Set(input.adnetIds)].sort();
       await tx`UPDATE public.landing_pages SET program_id = ${input.programId}, gateway = ${input.gateway}, active = ${input.active}, updated_at = clock_timestamp() WHERE id = ${id}`;
