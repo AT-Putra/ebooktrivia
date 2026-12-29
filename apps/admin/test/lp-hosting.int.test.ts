@@ -196,10 +196,10 @@ describe("host links follow what is served", () => {
     expect(await exists(join(lpDir, "hosts", drop))).toBe(false);
     expect(await served(keep)).toContain("live");
 
-    await as(() => updateLandingPageSettings(rt.sql, page.id, { programId: page.programId, active: false, adnetIds: [] }));
+    await as(() => updateLandingPageSettings(rt.sql, "production", page.id, { programId: page.programId, gateway: "midtrans", active: false, adnetIds: [] }));
     await syncLpHosts(rt.sql, settings);
     expect(await exists(join(lpDir, "hosts", keep))).toBe(false);
-    await as(() => updateLandingPageSettings(rt.sql, page.id, { programId: page.programId, active: true, adnetIds: [] }));
+    await as(() => updateLandingPageSettings(rt.sql, "production", page.id, { programId: page.programId, gateway: "midtrans", active: true, adnetIds: [] }));
     await syncLpHosts(rt.sql, settings);
     expect(await served(keep)).toContain("live");
 

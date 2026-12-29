@@ -4,15 +4,11 @@ import type { SaveState } from "../../../../lib/form-state.ts";
 import { adminAction } from "../../../../lib/next/actions.ts";
 import { saveResult } from "../../../../lib/next/settings-result.ts";
 import { formValue, InvalidInput } from "../../../../lib/settings/fields.ts";
-import { clearServerKey, type MidtransEnvironment, parseMethodsAndFees, setEnvironment, setServerKey, updateMethodsAndFees } from "../../../../lib/settings/midtrans.ts";
+import { clearServerKey, type MidtransEnvironment, parseEnvironment, parseMethodsAndFees, setEnvironment, setServerKey, updateMethodsAndFees } from "../../../../lib/settings/midtrans.ts";
 
 const PATH = "/settings/midtrans";
 
-function environment(form: FormData): MidtransEnvironment {
-  const value = formValue(form, "environment");
-  if (value !== "sandbox" && value !== "production") throw new InvalidInput("Choose sandbox or production.");
-  return value;
-}
+const environment = (form: FormData): MidtransEnvironment => parseEnvironment(formValue(form, "environment"));
 
 export const updateMidtransMethodsAction = adminAction({ permission: "midtrans.edit" }, async ({ rt, admin }, _previous: SaveState, form: FormData): Promise<SaveState> =>
   saveResult(PATH, async () => {

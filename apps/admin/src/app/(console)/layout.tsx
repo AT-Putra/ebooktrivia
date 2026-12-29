@@ -73,6 +73,7 @@ const NAV: readonly { readonly id: string; readonly label: string; readonly item
     label: "Payments & ads",
     items: [
       { href: "/settings/midtrans", label: "Midtrans", icon: "midtrans", permission: "midtrans.edit" },
+      { href: "/settings/duitku", label: "Duitku", icon: "duitku", permission: "midtrans.edit" },
       { href: "/settings/adnets", label: "Adnets", icon: "adnets", permission: "adnet.edit" },
     ],
   },

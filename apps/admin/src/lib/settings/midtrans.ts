@@ -1,5 +1,5 @@
 // Midtrans (AC-S10; US-017). Owner only (midtrans.edit: gateway secrets and fees).
-//   - environment: sandbox or production (app_settings midtrans.environment). Switching to
+//   - environment: sandbox or production (app_settings midtrans.environment), of this gateway and of Duitku (duitku.ts). Switching to
 //     production needs the production server key; every switch is audited (plan M11 go-live);
 //   - enabled methods: the Snap `enabled_payments` codes offered to buyers (midtrans.enabled_methods): the Owner's per-method
 //     switch (Owner D11; default ON except shopeepay, bri_va, cimb_va and kredivo, see sql/seed.sql); the checkout sends ONLY
@@ -48,6 +48,11 @@ const KEY_PREFIX: Readonly<Record<MidtransEnvironment, RegExp>> = {
   sandbox: /^SB-Mid-server-[A-Za-z0-9_-]{8,120}$/,
   production: /^Mid-server-[A-Za-z0-9_-]{8,120}$/,
 };
+
+export function parseEnvironment(value: string): MidtransEnvironment {
+  if (value !== "sandbox" && value !== "production") throw new InvalidInput("Choose sandbox or production.");
+  return value;
+}
 
 /** "0.7" -> 70 bp. Up to two decimals, 0 % .. 100 %; integer arithmetic only. */
 export function percentToBps(raw: string): number {
@@ -106,7 +111,7 @@ async function readSettings(sql: Sql | Tx, lock: boolean, mode: AppMode = "produ
 
 export const getMidtransSettings = (sql: Sql, mode: AppMode): Promise<MidtransSettings> => readSettings(sql, false, mode);
 
-const SANDBOX_ONLY = "Development mode always uses the sandbox.";
+export const SANDBOX_ONLY = "Development mode always uses the sandbox.";
 
 async function putSetting(tx: Tx, audit: AuditRecorder, adminUserId: string, key: string, before: unknown, after: postgres.JSONValue): Promise<void> {
   await tx`
@@ -146,6 +151,10 @@ export async function setEnvironment(sql: Sql, mode: AppMode, adminUserId: strin
     if (environment === "production") {
       const key = await secretStatus(tx, { scope: "payment", name: SECRET_NAMES.midtransServerKey("production"), adnetId: null });
       if (!key.set) throw new InvalidInput("Save the production server key before switching to production.");
+      // The environment is one for both gateways: a page on Duitku would take no orders without Duitku's production key.
+      const duitku = await secretStatus(tx, { scope: "payment", name: SECRET_NAMES.duitkuCredentials("production"), adnetId: null });
+      const pages = duitku.set ? [] : await tx<{ name: string }[]>`SELECT name FROM public.landing_pages WHERE gateway = 'duitku' AND active ORDER BY name`;
+      if (pages.length > 0) throw new InvalidInput(`Save Duitku's production key first, or switch these landing pages to Midtrans: ${pages.map((p) => p.name).join(", ")}.`);
     }
     await putSetting(tx, audit, adminUserId, "midtrans.environment", before.environment, environment);
   });

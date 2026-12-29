@@ -55,6 +55,7 @@ const ICONS = {
   landing: BrowserIcon,
   adnets: MegaphoneIcon,
   midtrans: CreditCardIcon,
+  duitku: CreditCardIcon,
   waha: ChatCircleDotsIcon,
   smtp: EnvelopeIcon,
   templates: ChatTextIcon,
