@@ -578,7 +578,11 @@ export const gatewayHealth = pgTable(
   "gateway_health",
   {
     gateway: text("gateway").primaryKey(),
+    /** sandbox or production: what is known of one says nothing about the other. */
+    environment: text("environment").notNull(),
     status: text("status").notNull(),
+    /** The gateway's address answered at the last check; a gateway can be down although it does (creating payments fails). */
+    reachable: boolean("reachable").notNull().default(true),
     /** core GatewayHealth.streak. */
     streak: integer("streak").notNull().default(0),
     checkedAt: tstz("checked_at").notNull().defaultNow(),
@@ -586,6 +590,7 @@ export const gatewayHealth = pgTable(
   },
   (t) => [
     inCheck("gateway_health_gateway_check", t.gateway, ["midtrans", "duitku"]),
+    inCheck("gateway_health_environment_check", t.environment, ["sandbox", "production"]),
     inCheck("gateway_health_status_check", t.status, ["up", "down"]),
     check("gateway_health_streak_check", sql`${t.streak} >= 0`),
   ],

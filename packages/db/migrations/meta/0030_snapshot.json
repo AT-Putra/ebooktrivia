@@ -1,5 +1,5 @@
 {
-  "id": "6edd3e2f-b2ec-4d8b-b3ba-990b27d993c2",
+  "id": "0194db5b-57bb-4f9f-8aa2-124fc2da332d",
   "prevId": "48ae8e30-d077-40b5-9036-eb6004fad46c",
   "version": "7",
   "dialect": "postgresql",
@@ -5898,11 +5898,24 @@
           "primaryKey": true,
           "notNull": true
         },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "status": {
           "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "reachable": {
+          "name": "reachable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "streak": {
           "name": "streak",
@@ -5935,6 +5948,10 @@
         "gateway_health_gateway_check": {
           "name": "gateway_health_gateway_check",
           "value": "\"gateway_health\".\"gateway\" IN ('midtrans', 'duitku')"
+        },
+        "gateway_health_environment_check": {
+          "name": "gateway_health_environment_check",
+          "value": "\"gateway_health\".\"environment\" IN ('sandbox', 'production')"
         },
         "gateway_health_status_check": {
           "name": "gateway_health_status_check",

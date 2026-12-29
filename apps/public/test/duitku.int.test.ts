@@ -142,8 +142,9 @@ describe("one gateway in trouble (the other takes the same click)", () => {
     return { asked, deps: checkoutDeps({ opener, midtransFetch: fetch }) };
   };
   const urlOf = async (response: Response): Promise<string> => ((await response.json()) as SdkCheckoutResponse).snap_redirect_url;
-  const mark = (gateway: string, age: string) => root`
-    INSERT INTO gateway_health (gateway, status, checked_at) VALUES (${gateway}, 'down', now() - ${age}::interval) ON CONFLICT (gateway) DO UPDATE SET status = 'down', checked_at = excluded.checked_at`;
+  const mark = (gateway: string, age: string, reachable = false) => root`
+    INSERT INTO gateway_health (gateway, environment, status, reachable, checked_at) VALUES (${gateway}, 'sandbox', 'down', ${reachable}, now() - ${age}::interval)
+    ON CONFLICT (gateway) DO UPDATE SET reachable = excluded.reachable, checked_at = excluded.checked_at`;
 
   it("sends the buyer to the other gateway without an error, on one order with both attempts, and one conversion", async () => {
     const shop = await createShop();
@@ -180,6 +181,52 @@ describe("one gateway in trouble (the other takes the same click)", () => {
     const old = both();
     expect(await urlOf(await buy(old.deps, shop))).toContain("midtrans.com");
     expect(old.asked).toEqual(["midtrans"]);
+  });
+
+  it("sends a gateway that answers again one order in ten minutes, to find out whether creating works", async () => {
+    const shop = await createShop();
+    await root`UPDATE midtrans_attempts SET created_at = created_at - interval '1 hour' WHERE gateway = 'midtrans'`;
+    await mark("midtrans", "1 minute", true);
+    const trial = both("midtrans");
+    expect(await urlOf(await buy(trial.deps, shop))).toContain("duitku.com");
+    expect(trial.asked).toEqual(["midtrans", "duitku"]);
+    const next = both("midtrans");
+    expect(await urlOf(await buy(next.deps, shop))).toContain("duitku.com");
+    expect(next.asked).toEqual(["duitku"]);
+  });
+
+  it("never makes a second order of one click, also at the attempt limit", async () => {
+    const shop = await createShop();
+    await root`DELETE FROM gateway_health`;
+    const phone = uniquePhone();
+    const broken = both("midtrans", "duitku");
+    for (let i = 0; i < 2; i++) expect((await buy(broken.deps, shop, phone)).status).toBe(502);
+    const order = await one(ordersOf(shop));
+    expect(order.snap_attempt_count).toBe(4);
+    // Attempt 5 fails; the same click goes on with attempt 6 of the same order.
+    expect((await buy(both("midtrans").deps, shop, phone)).status).toBe(200);
+    expect((await ordersOf(shop)).map((o) => [o.id, o.snap_attempt_count])).toEqual([[order.id, 6]]);
+    expect(await moRowsOf(order.id)).toHaveLength(1);
+  });
+
+  it("starts no payment at the other gateway when too little of the landing page's time is left", async () => {
+    const shop = await createShop();
+    const { asked, deps } = both("midtrans");
+    expect((await buy({ ...deps, lastStartMs: 100 }, shop)).status).toBe(502);
+    expect(asked).toEqual(["midtrans"]);
+  });
+
+  it("goes on without the health table: it is advice", async () => {
+    const shop = await createShop();
+    await root`REVOKE SELECT ON gateway_health FROM public_rw`;
+    try {
+      const { asked, deps } = both();
+      expect((await buy(deps, shop)).status).toBe(200);
+      expect(asked).toEqual(["midtrans"]);
+      expect(deps.logs.lines.some((l) => l.includes("checkout.gateway_health_unreadable"))).toBe(true);
+    } finally {
+      await root`GRANT SELECT ON gateway_health TO public_rw`;
+    }
   });
 
   it("gives two simultaneous clicks of one buyer the same payment page, and does not ask the failed gateway again", async () => {

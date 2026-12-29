@@ -22,7 +22,7 @@ exports[`hardening > pins the column list of every table public_rw / internal_rw
   "public_rw SELECT player_auth.user: id, name, email, emailVerified, image, createdAt, updatedAt, phoneNumber, phoneNumberVerified",
   "public_rw SELECT player_auth.verification: id, identifier, value, expiresAt, createdAt, updatedAt",
   "public_rw SELECT public.app_settings: key, value, updated_at, updated_by_admin_user_id",
-  "public_rw SELECT public.gateway_health: gateway, status, streak, checked_at, changed_at",
+  "public_rw SELECT public.gateway_health: gateway, environment, status, reachable, streak, checked_at, changed_at",
   "public_rw SELECT public.landing_page_adnets: landing_page_id, adnet_id",
   "public_rw SELECT public.landing_pages: id, lp_key, name, program_id, gateway, hosting, pixels, current_version_id, active, created_at, updated_at",
   "public_rw SELECT public.legal_pages: id, program_id, kind, version, title, body, published_at, created_at",

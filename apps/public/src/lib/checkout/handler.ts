@@ -47,6 +47,8 @@ import { parseCheckoutRequest, sanitizeAttribution } from "./request.ts";
 
 /** Bound of the Snap create call (the safe-fetch timeout the runtime builds `midtransFetch` with). */
 export const SNAP_TIMEOUT_MS = 10_000;
+/** After this long a click starts no further payment at another gateway: the landing page gives up at 30 s (packages/sdk api.ts). */
+export const LAST_START_MS = 18_000;
 
 export interface CheckoutDeps {
   readonly sql: Sql;
@@ -63,6 +65,8 @@ export interface CheckoutDeps {
   readonly log: Logger;
   /** How long a duplicate submit waits for the in-flight Snap URL of the same order. */
   readonly inFlightWaitMs?: number;
+  /** LAST_START_MS (tests). */
+  readonly lastStartMs?: number;
   readonly pollIntervalMs?: number;
 }
 
@@ -174,11 +178,14 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
 
     // One round per gateway, plus one wait per gateway: a duplicate submit that waited for an in-flight attempt which then failed takes over
     // the retry itself, and a gateway that fails hands the same click to the other one (the buyer sees no error).
+    const started = Date.now();
     let next = 0;
     let waits = 0;
+    let continues: string | undefined;
     for (;;) {
+      if (gateways.length > 1 && Date.now() - started > (deps.lastStartMs ?? LAST_START_MS)) return errorResponse("gateway", origin);
       const gateway = gateways[next] ?? gateways[0];
-      const opened = await openOrder(deps.sql, { ...openInput, gateway: gateway.name });
+      const opened = await openOrder(deps.sql, { ...openInput, gateway: gateway.name, continues });
       switch (opened.kind) {
         case "closed":
           log("info", "checkout.refused", { reason: "payment_window_too_short" });
@@ -196,7 +203,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
             return success(opened.order, waited.redirectUrl, true, origin);
           }
           if (waited.kind === "timeout") return errorResponse("unavailable", origin);
-          // The gateway that just failed the other request is not asked again.
+          // The other request's gateway has just failed: this one starts with the next, if there is one.
           if (next + 1 < gateways.length) next++;
           continue;
         }
@@ -205,6 +212,7 @@ export async function handleCheckout(deps: CheckoutDeps, request: Request, lpKey
           if (response !== null) return response;
           next++;
           if (next === gateways.length) return errorResponse("gateway", origin);
+          continues = opened.order.id;
           log("warn", "checkout.fallback", { orderId: opened.order.id, attempt: opened.n, gateway: gateways[next]?.name ?? null });
         }
       }
@@ -251,11 +259,16 @@ async function createSnap(
     });
   } catch (error) {
     const code = error instanceof GatewayError ? error.code : "error";
-    await snapFailed(deps.sql, order, n, `${c.gateway.name === "midtrans" ? "snap" : c.gateway.name}:${code}`, definitelyNotCreated(error)).catch((writeError: unknown) => {
-      c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
-    });
+    const recorded = await snapFailed(deps.sql, order, n, `${c.gateway.name === "midtrans" ? "snap" : c.gateway.name}:${code}`, definitelyNotCreated(error)).then(
+      () => true,
+      (writeError: unknown) => {
+        c.log("error", "checkout.snap_failed_not_recorded", { orderId: order.id, attempt: n }, writeError);
+        return false;
+      },
+    );
     c.log("warn", "checkout.snap_failed", { orderId: order.id, attempt: n, gateway: c.gateway.name, code, ms: Date.now() - started }, error);
-    return null;
+    // Not recorded, the attempt looks as if it were still running: the other gateway would only wait for it.
+    return recorded ? null : errorResponse("gateway", c.origin);
   }
   if (!(await snapCreated(deps.sql, order, n, { ...snap, expiresAt: c.opened.snapExpiresAt }))) {
     c.log("warn", "checkout.snap_superseded", { orderId: order.id, attempt: n });

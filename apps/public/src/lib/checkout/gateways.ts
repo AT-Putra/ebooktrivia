@@ -5,6 +5,7 @@ import { createDuitkuInvoice, createSnapTransaction, DUITKU_ENDPOINTS, GatewayEr
 import { type MidtransMethod, PAYMENT_GATEWAYS, type PaymentGateway } from "@ebooktrivia/core";
 import type { SecretOpener } from "@ebooktrivia/crypto";
 import type { Sql } from "../db.ts";
+import type { Logger } from "../log.ts";
 import { type CheckoutSettings, duitkuCredentials, isServerKeyUnavailable, isSettingsUnavailable, midtransServerKey, SettingsUnavailable } from "./data.ts";
 
 export interface PaymentRequest {
@@ -37,6 +38,7 @@ export interface GatewayDeps {
   /** The strict safe-fetch both gateways are called with (runtime.ts; a stand-in for the sandbox in tests). */
   readonly midtransFetch: HttpFetch;
   readonly domain: string;
+  readonly log: Logger;
 }
 
 /** The gateway, ready to use. Throws SettingsUnavailable or ServerKeyUnavailable when this deployment is not set up for it. */
@@ -88,14 +90,31 @@ export async function openGateway(deps: GatewayDeps, settings: Pick<CheckoutSett
 }
 
 /**
+ * The gateways new orders should avoid. Not one that answers again and got no order for ten minutes: the next order tries it, because only a
+ * payment that was created shows that creating works again (the worker waits for one). If it fails, the same click goes to the other
+ * gateway. A finding that is ten minutes old means that the worker does not run, and is ignored. This is advice: without it (a database
+ * error) the checkout goes on in the page's own order.
+ */
+async function gatewaysDown(deps: GatewayDeps, environment: string): Promise<ReadonlySet<string>> {
+  try {
+    const rows = await deps.sql<{ gateway: string }[]>`
+      SELECT h.gateway FROM public.gateway_health h
+       WHERE h.status = 'down' AND h.environment = ${environment} AND h.checked_at > now() - interval '10 minutes'
+         AND (NOT h.reachable OR EXISTS (SELECT 1 FROM public.midtrans_attempts a WHERE a.gateway = h.gateway AND a.created_at > now() - interval '10 minutes'))`;
+    return new Set(rows.map((r) => r.gateway));
+  } catch (error) {
+    deps.log("error", "checkout.gateway_health_unreadable", {}, error);
+    return new Set();
+  }
+}
+
+/**
  * The gateways a new order of a page may use, in the order to try them: the page's own, then the other one if this deployment has a key for
- * it. One the worker found down (gateway-health.ts) goes last: it is still tried, because its check may be behind. A finding that is ten
- * minutes old means that the worker does not run, and is ignored. Throws like openGateway when none is set up.
+ * it. One the worker found down (gateway-health.ts) goes last: it is still tried, because its check may be behind. Throws like openGateway
+ * when none is set up.
  */
 export async function gatewaysFor(deps: GatewayDeps, settings: Pick<CheckoutSettings, "midtransEnvironment" | "enabledMethods">, chosen: PaymentGateway): Promise<readonly [Gateway, ...Gateway[]]> {
-  const down = new Set(
-    (await deps.sql<{ gateway: string }[]>`SELECT gateway FROM public.gateway_health WHERE status = 'down' AND checked_at > now() - interval '10 minutes'`).map((r) => r.gateway),
-  );
+  const down = await gatewaysDown(deps, settings.midtransEnvironment);
   const opened: Gateway[] = [];
   let missing: unknown;
   for (const name of [chosen, ...PAYMENT_GATEWAYS.map((g) => g.code).filter((g) => g !== chosen)]) {

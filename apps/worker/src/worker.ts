@@ -364,7 +364,7 @@ export async function startWorker(config: WorkerConfig, ports: WorkerPorts, log:
     if (probe !== undefined) {
       loops.push(
         startLoop({ name: "gateway_health", intervalMs: GATEWAY_PROBE_INTERVAL_MS, log }, async () => {
-          await probeGateways({ sql, log, ...probe });
+          await probeGateways({ sql, log, midtrans: payments.midtrans, duitku: payments.duitku, ...probe });
           return false;
         }),
       );

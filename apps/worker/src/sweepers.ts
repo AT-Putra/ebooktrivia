@@ -508,7 +508,7 @@ export async function alertNoPaymentMethods(sql: postgres.Sql): Promise<boolean>
     kind: "checkout_no_payment_methods",
     severity: "critical",
     dedupeKey: "checkout_no_payment_methods",
-    message: "no payment method is enabled: the checkout answers 503 and takes no orders; enable at least one in Settings, Midtrans",
+    message: "no Midtrans payment method is enabled: landing pages on Midtrans take no orders, unless Duitku is set up and takes them; enable at least one in Settings, Midtrans",
     payload: {},
   });
 }

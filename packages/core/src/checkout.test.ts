@@ -69,6 +69,14 @@ describe("decideCheckout (dedupe, crash window, retry bound)", () => {
   };
   const decide = (order: Partial<OpenOrder> | undefined): CheckoutDecision => decideCheckout(order === undefined ? undefined : { ...pendingWithUrl, ...order }, NOW);
 
+  it("never exchanges the order a click goes on with after its gateway failed: not at the limit, not when a time window passed", () => {
+    const failed: OpenOrder = { ...pendingWithUrl, status: "snap_create_failed", redirectUrl: null, snapExpiresAt: null };
+    for (const over of [{ attemptCount: MAX_SNAP_ATTEMPTS }, { createdAt: at(-DEDUPE_WINDOW_MS - 1) }, { expiresAt: at(2 * MIN) }]) {
+      expect(decideCheckout({ ...failed, ...over }, NOW)).toEqual({ kind: "new" });
+      expect(decideCheckout({ ...failed, ...over }, NOW, true)).toEqual({ kind: "retry", n: (over.attemptCount ?? 1) + 1 });
+    }
+  });
+
   it("creates a new order when there is none", () => {
     expect(decide(undefined)).toEqual({ kind: "new" });
   });
