@@ -13,11 +13,18 @@
 //   - Result = max(formula, attempted, floor): a player never loses a set they already started,
 //     nor one they were already shown as unlocked.
 //
-// The floor (caller contract): an extend-only reschedule (plan §10 item 10: more grace days)
-// makes A larger, so the formula alone can drop below what the player already saw (buyer on
-// 06-30 with 15 sets on 07-05; grace 30 -> 60 gives 8). Callers must persist the highest count
-// they have shown (or the count at the moment of the reschedule) per player and program, and
-// pass it as `floor` on every read.
+// The base (Owner decision 2026-12-29): an extend-only reschedule (plan §10 item 10) re-spreads the
+// sets still locked from the day of the edit. The database saves, per player, the instant of the
+// edit and the count open at it (under the old dates); from then on the formula counts from there:
+// day 0 = the edit's WIB day with `count` sets open, the other S - count spread to the new D_end by
+// the same rule (one a day when there are enough days). The first payment is the base { p, 1 }, so
+// this is one formula, not two. Buyer on 06-30 with 15 of 90 sets on 07-05, grace 30 -> 60: the 15
+// stay open and the other 75 open 1-2 a day from 07-06, the last one on 08-29. A base older than the
+// first payment that still stands (a refund, then a new purchase) is ignored.
+//
+// The floor (caller contract): the highest count the player was shown, persisted per player and
+// program and passed on every read, so nothing that changes the schedule (a first payment that moves
+// later after a refund) locks a set they saw open.
 //
 // D_end = (WIB day of the last instant sales are open) + graceDays. Sales close AT `salesEnd`
 // (programs.sales_end_at), so the last open instant is salesEnd - 1 ms. This gives the same
@@ -28,6 +35,12 @@
 export const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The saved point of the last date extension: `count` sets were open at `at`. */
+export interface UnlockBase {
+  readonly at: Date;
+  readonly count: number;
+}
+
 export interface UnlockSchedule {
   /** programs.sales_end_at: sales are closed from this instant on. */
   readonly salesEnd: Date;
@@ -37,6 +50,8 @@ export interface UnlockSchedule {
   readonly setCount: number;
   /** player_programs.first_paid_at. */
   readonly firstPaidAt: Date;
+  /** player_programs.unlock_base_at / unlock_base_count; null or absent before any extension. */
+  readonly base?: UnlockBase | null;
 }
 
 export interface UnlockInput extends UnlockSchedule {
@@ -78,30 +93,42 @@ export function lastPlayDay(salesEnd: Date, graceDays: number): number {
   return wibDay(new Date(salesEnd.getTime() - 1)) + graceDays;
 }
 
-/**
- * A: days from the first-paid WIB day to D_end inclusive. Clamped to at least 1: a payment
- * settled on or after D_end (late settlement) unlocks every set at once.
- */
-export function scheduleDays(schedule: UnlockSchedule): number {
+/** Where the schedule counts from: the last extension's base, else 1 set at the first payment. */
+function startOf(schedule: UnlockSchedule): UnlockBase {
   assertDate(schedule.firstPaidAt, "firstPaidAt");
-  return Math.max(1, lastPlayDay(schedule.salesEnd, schedule.graceDays) - wibDay(schedule.firstPaidAt) + 1);
+  const base = schedule.base ?? null;
+  if (base === null) return { at: schedule.firstPaidAt, count: 1 };
+  assertDate(base.at, "base.at");
+  assertCount(base.count, "base.count");
+  return base.at.getTime() >= schedule.firstPaidAt.getTime() ? base : { at: schedule.firstPaidAt, count: 1 };
 }
 
-/** The spec formula: cumulative sets unlocked on day index i (0 = first-paid day). */
-export function cumulativeUnlocked(dayIndex: number, days: number, setCount: number): number {
+/**
+ * A: days from the start's WIB day (the first payment, or the last extension) to D_end inclusive.
+ * Clamped to at least 1: a payment settled on or after D_end (late settlement) unlocks every set at once.
+ */
+export function scheduleDays(schedule: UnlockSchedule): number {
+  return Math.max(1, lastPlayDay(schedule.salesEnd, schedule.graceDays) - wibDay(startOf(schedule).at) + 1);
+}
+
+/** The spec formula: cumulative sets unlocked on day index i (0 = the start's day, with `startCount` sets open). */
+export function cumulativeUnlocked(dayIndex: number, days: number, setCount: number, startCount = 1): number {
   if (!Number.isSafeInteger(dayIndex)) throw new RangeError("dayIndex must be a safe integer");
   if (!Number.isSafeInteger(days) || days < 1) throw new RangeError("days must be a positive safe integer");
   assertCount(setCount, "setCount");
+  assertCount(startCount, "startCount");
   if (setCount === 0 || dayIndex < 0) return 0;
-  if (days >= setCount) return Math.min(setCount, dayIndex + 1);
-  if (days === 1 || dayIndex >= days - 1) return setCount;
-  return 1 + Math.floor((dayIndex * (setCount - 1)) / (days - 1));
+  if (dayIndex >= days - 1) return setCount;
+  const locked = setCount - startCount;
+  if (days - 1 >= locked) return Math.min(setCount, startCount + dayIndex);
+  return startCount + Math.floor((dayIndex * locked) / (days - 1));
 }
 
 function formulaAt(schedule: UnlockSchedule, at: Date): number {
   // Before the payment instant nothing is unlocked (set 1 unlocks "immediately on payment").
   if (at.getTime() < schedule.firstPaidAt.getTime()) return 0;
-  return cumulativeUnlocked(wibDay(at) - wibDay(schedule.firstPaidAt), scheduleDays(schedule), schedule.setCount);
+  const start = startOf(schedule);
+  return cumulativeUnlocked(wibDay(at) - wibDay(start.at), scheduleDays(schedule), schedule.setCount, start.count);
 }
 
 function validate(input: UnlockSchedule & { readonly now: Date }): void {
@@ -136,20 +163,20 @@ export function unlockedCount(input: UnlockInput): number {
 }
 
 /**
- * When the formula first unlocks set number `rank` (1..S, by position): the payment instant for
- * the sets of day 0, else 00:00 WIB of the first day whose cumulative count reaches `rank`. The
+ * When the formula first unlocks set number `rank` (1..S, by position): the start instant (the
+ * first payment, or the last extension) for the sets of day 0, else 00:00 WIB of the first day whose cumulative count reaches `rank`. The
  * trivia grid shows it on a locked tile (US-027). attempted and the floor can only unlock a set
  * earlier, so for a set still locked today this is exactly when it opens.
  */
 export function setUnlocksAt(schedule: UnlockSchedule, rank: number): Date {
-  assertDate(schedule.firstPaidAt, "firstPaidAt");
   assertCount(schedule.setCount, "setCount");
   if (!Number.isSafeInteger(rank) || rank < 1 || rank > schedule.setCount) throw new RangeError("rank must be 1..setCount");
+  const start = startOf(schedule);
   const days = scheduleDays(schedule);
   let dayIndex = 0;
   // Terminates: the formula is S from day index A - 1 on, and rank <= S.
-  while (cumulativeUnlocked(dayIndex, days, schedule.setCount) < rank) dayIndex++;
-  return dayIndex === 0 ? schedule.firstPaidAt : wibDayStart(wibDay(schedule.firstPaidAt) + dayIndex);
+  while (cumulativeUnlocked(dayIndex, days, schedule.setCount, start.count) < rank) dayIndex++;
+  return dayIndex === 0 ? start.at : wibDayStart(wibDay(start.at) + dayIndex);
 }
 
 /**
@@ -165,10 +192,11 @@ export function nextUnlockAt(
   if (input.now.getTime() < input.firstPaidAt.getTime() && formulaAt(input, input.firstPaidAt) > current) {
     return input.firstPaidAt;
   }
-  const start = wibDay(input.firstPaidAt);
+  const base = startOf(input);
+  const start = wibDay(base.at);
   const days = scheduleDays(input);
   // Terminates: the formula is S from day index A - 1 on, and current < S.
   let day = Math.max(wibDay(input.now), start) + 1;
-  while (cumulativeUnlocked(day - start, days, input.setCount) <= current) day++;
+  while (cumulativeUnlocked(day - start, days, input.setCount, base.count) <= current) day++;
   return wibDayStart(day);
 }

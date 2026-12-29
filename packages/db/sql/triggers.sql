@@ -884,6 +884,48 @@ CREATE OR REPLACE TRIGGER programs_field_lock
   BEFORE UPDATE ON public.programs
   FOR EACH ROW EXECUTE FUNCTION public.programs_field_lock();
 
+-- The unlock base (AC-Q4; Owner decision 2026-12-29): whoever changes a program's dates, every buyer keeps the sets
+-- open at that moment (under the OLD dates, whether they looked or not), and the sets still locked are spread again from
+-- that day to the new last grace day (core unlock.ts; sql/play.sql play_unlocked_count, which must exist by then). In the
+-- transaction of the date change. A buyer without a standing payment (first_paid_at NULL: an order in review, a refund) gets a
+-- base from their earliest payment, so one the Owner marks paid again keeps their open sets; after a refund and a new
+-- purchase it is older than first_paid_at and ignored. A buyer whose payment is not committed or not settled yet gets no
+-- base: they count from their purchase day under the new dates. Rows are locked in player order, so two such updates
+-- cannot deadlock.
+CREATE OR REPLACE FUNCTION public.programs_rebase_unlocks()
+  RETURNS trigger
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE
+  v_now timestamptz;
+  v_sets integer;
+BEGIN
+  PERFORM 1 FROM public.player_programs pp WHERE pp.program_id = NEW.id ORDER BY pp.player_id FOR UPDATE;
+  v_now := clock_timestamp();
+  SELECT count(*)::integer INTO v_sets FROM public.trivia_sets s WHERE s.program_id = NEW.id;
+  UPDATE public.player_programs pp
+     SET unlock_base_at = v_now,
+         unlock_base_count = public.play_unlocked_count(
+           OLD.sales_end_at, OLD.grace_days, v_sets, b.paid_at, v_now,
+           (SELECT count(*) FROM public.set_attempts a JOIN public.trivia_sets s ON s.id = a.set_id AND s.program_id = NEW.id
+             WHERE a.player_id = pp.player_id)::integer,
+           pp.unlock_floor, pp.unlock_base_at, pp.unlock_base_count)
+    FROM (SELECT x.player_id,
+                 coalesce(x.first_paid_at, (SELECT min(o.paid_at) FROM public.orders o WHERE o.player_id = x.player_id AND o.program_id = NEW.id)) AS paid_at
+            FROM public.player_programs x WHERE x.program_id = NEW.id) b
+   WHERE pp.program_id = NEW.id AND pp.player_id = b.player_id AND b.paid_at <= v_now;
+  RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.programs_rebase_unlocks() FROM PUBLIC;
+
+CREATE OR REPLACE TRIGGER programs_rebase_unlocks
+  AFTER UPDATE ON public.programs
+  FOR EACH ROW WHEN (OLD.sales_end_at IS DISTINCT FROM NEW.sales_end_at OR OLD.grace_days IS DISTINCT FROM NEW.grace_days)
+  EXECUTE FUNCTION public.programs_rebase_unlocks();
+
 -- FOR UPDATE on the program row conflicts with the UPDATE orders_lock_program makes, so adding a
 -- set and the first payment cannot interleave (under READ COMMITTED the lock wait re-reads the
 -- row; under REPEATABLE READ / SERIALIZABLE a concurrent stamp is a serialization failure). A

@@ -265,6 +265,7 @@ describe("programs: field lock after the first PAID order, extend-only reschedul
     const slug = `musim-${suffix()}`;
     const id = await as(() => createProgram(rt.sql, programInput(productId, slug)));
     await as(() => updateProgram(rt.sql, id, programInput(productId, slug, { ...salesWindow("2027-04-01", "2027-06-15"), graceDays: 20 })));
+    await root`INSERT INTO trivia_sets (program_id, position, title) VALUES (${id}, 1, 'Set 1'), (${id}, 2, 'Set 2'), (${id}, 3, 'Set 3')`;
     await paidOrderFor(id, productId);
     const [locked] = await root<{ locked_at: Date | null }[]>`SELECT locked_at FROM programs WHERE id = ${id}`;
     expect(locked?.locked_at).toBeInstanceOf(Date);
@@ -277,7 +278,16 @@ describe("programs: field lock after the first PAID order, extend-only reschedul
     // Reschedule: earlier or less grace refused, later accepted.
     await expect(as(() => rescheduleProgram(rt.sql, id, { lastDay: "2027-06-14", graceDays: 20 }))).rejects.toThrow(/only move/);
     await expect(as(() => rescheduleProgram(rt.sql, id, { lastDay: "2027-06-15", graceDays: 19 }))).rejects.toThrow(/only move/);
+    // A buyer with a payment: the reschedule saves what is open for them now (AC-Q4; the trigger runs for admin_rw).
+    const [player] = await root<{ id: string }[]>`INSERT INTO players (phone, name) VALUES ('+628119876502', 'Pembeli') RETURNING id`;
+    await root`INSERT INTO player_programs (player_id, program_id, first_paid_at, eligible) VALUES (${player?.id ?? ""}, ${id}, now() - interval '1 day', true)`;
+    const [open] = await root<{ n: number }[]>`
+      SELECT public.play_unlocked_count(p.sales_end_at, p.grace_days, 3, pp.first_paid_at, now(), 0, 0) AS n
+        FROM programs p JOIN player_programs pp ON pp.program_id = p.id WHERE p.id = ${id}`;
     await as(() => rescheduleProgram(rt.sql, id, { lastDay: "2027-06-30", graceDays: 30 }));
+    const [base] = await root<{ recent: boolean; count: number }[]>`
+      SELECT unlock_base_at > now() - interval '1 minute' AS recent, unlock_base_count AS count FROM player_programs WHERE player_id = ${player?.id ?? ""}`;
+    expect(base).toEqual({ recent: true, count: open?.n });
     const [row] = await root<{ sales_end_at: Date; grace_days: number; name: string }[]>`SELECT sales_end_at, grace_days, name FROM programs WHERE id = ${id}`;
     expect(row).toEqual({ sales_end_at: new Date("2027-06-30T17:00:00.000Z"), grace_days: 30, name: "Musim Satu" });
     const [audit] = await root<{ changes: Record<string, unknown> }[]>`SELECT changes FROM audit_log WHERE action = 'program.reschedule' AND entity_id = ${id} ORDER BY id DESC LIMIT 1`;

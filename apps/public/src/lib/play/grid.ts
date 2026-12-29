@@ -32,8 +32,8 @@ export interface ProgramView {
   readonly closed: boolean;
 }
 
-export function programView(page: Pick<ProgramPage, "status" | "salesEnd" | "graceDays" | "firstPaidAt" | "floor" | "now" | "sets">): ProgramView {
-  const schedule: UnlockSchedule = { salesEnd: page.salesEnd, graceDays: page.graceDays, setCount: page.sets.length, firstPaidAt: page.firstPaidAt };
+export function programView(page: Pick<ProgramPage, "status" | "salesEnd" | "graceDays" | "firstPaidAt" | "base" | "floor" | "now" | "sets">): ProgramView {
+  const schedule: UnlockSchedule = { salesEnd: page.salesEnd, graceDays: page.graceDays, setCount: page.sets.length, firstPaidAt: page.firstPaidAt, base: page.base };
   const attempted = page.sets.filter((s) => s.attempt !== null).length;
   const floor = Math.min(page.floor, page.sets.length);
   const unlocked = unlockedCount({ ...schedule, now: page.now, attempted, floor });

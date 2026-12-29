@@ -95,6 +95,15 @@ describe("orders checkout guard (price and combination)", () => {
     expect(await sqlState(insertAs("public_rw", row))).toBe("ET043");
   });
 
+  it("takes orders again once a later last sales day reopens the sales (AC-A3 reschedule)", async () => {
+    const p = await createProgram();
+    await sql`UPDATE programs SET sales_start_at = now() - interval '30 days', sales_end_at = now() - interval '1 second' WHERE id = ${p.programId}`;
+    const row = orderRow({ ...p, landingPageId: await createLandingPage(p.programId) });
+    expect(await sqlState(insertAs("public_rw", row))).toBe("ET043");
+    await asRole("admin_rw", (tx) => tx`UPDATE public.programs SET sales_end_at = sales_end_at + interval '7 days' WHERE id = ${p.programId}`);
+    await insertAs("public_rw", row);
+  });
+
   it("rejects expires_at beyond orders.expiry_seconds (ET044)", async () => {
     const row = { ...valid(), expires_at: new Date(Date.now() + 10 * 365 * 86_400_000) };
     expect(await sqlState(insertAs("public_rw", row))).toBe("ET044");

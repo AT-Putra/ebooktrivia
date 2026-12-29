@@ -26,6 +26,7 @@ function page(over: Partial<ProgramPage> = {}): ProgramPage {
     salesEnd: wib("2027-01-11"),
     graceDays: 0,
     firstPaidAt: wib("2027-01-01", "10:00:00.000"),
+    base: null,
     floor: 0,
     now: wib("2027-01-03", "08:00:00.000"),
     sets: Array.from({ length: 10 }, (_, i) => set(i + 1)),
@@ -55,6 +56,16 @@ describe("programView", () => {
     expect(view.tiles.slice(0, 4).map((t) => t.state)).toEqual(["completed", "in-progress", "unlocked", "locked"]);
     expect(view.tiles.filter((t) => t.next).map((t) => t.n)).toEqual([2]);
     expect(view.done).toBe(1);
+  });
+
+  it("spreads the locked sets again from the day the dates were extended", () => {
+    // Bought on 01-09 (10 sets in 2 days: 1, then all on 01-10); on 01-09 the grace is extended to 5 days (D_end 01-15).
+    const at = wib("2027-01-09", "12:00:00.000");
+    const view = programView(page({ firstPaidAt: wib("2027-01-09", "10:00:00.000"), graceDays: 5, base: { at, count: 1 }, now: at }));
+    expect(view.unlocked).toBe(1);
+    expect(view.nextUnlockAt).toEqual(wib("2027-01-10"));
+    // 9 sets over 6 days: 1, 2, 1, 2, 1, 2.
+    expect(view.tiles.slice(1).map((t) => t.unlocksAt)).toEqual(["10", "11", "11", "12", "13", "13", "14", "15", "15"].map((d) => wib(`2027-01-${d}`)));
   });
 
   it("keeps the max rule: the floor and the started sets stay open after a reschedule", () => {

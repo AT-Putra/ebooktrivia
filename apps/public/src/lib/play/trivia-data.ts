@@ -6,6 +6,7 @@
 // Other players appear by their WhatsApp number with its last 4 digits hidden, masked in SQL (mask_phone_tail; Owner
 // decision 2026-11-25); the signed-in player's OWN name, e-mail and number are read in full for the profile card only
 // (player_profile_contact). Every query here is a statement (an autocommit transaction) of its own.
+import type { UnlockBase } from "@ebooktrivia/core";
 import type { Sql } from "../db.ts";
 import { bannerImageUrl, prizeImageUrl, setImageUrl } from "./image-urls.ts";
 
@@ -73,6 +74,8 @@ export interface ProgramPage {
   readonly salesEnd: Date;
   readonly graceDays: number;
   readonly firstPaidAt: Date;
+  /** What was open at the last date extension (core unlock.ts base), null before any. */
+  readonly base: UnlockBase | null;
   /** player_programs.unlock_floor after this view raised it (core unlock.ts floor). */
   readonly floor: number;
   /** The database's clock: the unlock check of play_start_set uses it too. */
@@ -89,8 +92,8 @@ export interface ProgramPage {
  * (play_note_unlocked), so what this view shows open stays open.
  */
 export async function programPage(sql: Sql, playerId: string, slug: string): Promise<ProgramPage | null> {
-  const [program] = await sql<{ id: string; slug: string; name: string; banner_upload_id: string | null; status: ProgramStatus; sales_end_at: Date; grace_days: number; first_paid_at: Date }[]>`
-    SELECT p.id, p.slug, p.name, p.banner_upload_id, p.status::text AS status, p.sales_end_at, p.grace_days, pp.first_paid_at
+  const [program] = await sql<{ id: string; slug: string; name: string; banner_upload_id: string | null; status: ProgramStatus; sales_end_at: Date; grace_days: number; first_paid_at: Date; unlock_base_at: Date | null; unlock_base_count: number | null }[]>`
+    SELECT p.id, p.slug, p.name, p.banner_upload_id, p.status::text AS status, p.sales_end_at, p.grace_days, pp.first_paid_at, pp.unlock_base_at, pp.unlock_base_count
       FROM public.programs p
       JOIN public.player_programs pp ON pp.program_id = p.id AND pp.player_id = ${playerId} AND pp.eligible
      WHERE p.slug = ${slug} AND p.status <> 'draft'`;
@@ -120,6 +123,7 @@ export async function programPage(sql: Sql, playerId: string, slug: string): Pro
     salesEnd: program.sales_end_at,
     graceDays: program.grace_days,
     firstPaidAt: program.first_paid_at,
+    base: program.unlock_base_at === null || program.unlock_base_count === null ? null : { at: program.unlock_base_at, count: program.unlock_base_count },
     floor: noted?.floor ?? 0,
     now: noted?.now ?? new Date(),
     sets: sets.map((s) => ({

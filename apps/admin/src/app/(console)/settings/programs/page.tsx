@@ -19,6 +19,8 @@ const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Draft", publish
 
 function ProgramFields({ prefix, program, products }: { prefix: string; program?: ProgramListRow; products: readonly { value: string; label: string }[] }) {
   const locked = program !== undefined && (program.lockedAt !== null || program.paidOrders > 0);
+  // An ended program (awaiting winners, finalized) can no longer be rescheduled.
+  const dateHint = locked && (program.status === "draft" || program.status === "published") ? "Locked after the first paid order. To extend it, use Reschedule below." : undefined;
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {locked ? (
@@ -33,8 +35,8 @@ function ProgramFields({ prefix, program, products }: { prefix: string; program?
       <TextField id={`${prefix}-name`} name="name" label="Name" defaultValue={program?.name} maxLength={120} />
       <TextField id={`${prefix}-slug`} name="slug" label="Slug" defaultValue={program?.slug} maxLength={64} readOnly={locked} hint={locked ? "Locked after the first paid order." : "play.<domain>/<slug>; lowercase, digits, hyphens."} />
       <TextField id={`${prefix}-first`} name="firstDay" label="First sales day (WIB)" type="date" defaultValue={program === undefined ? undefined : wibDay(program.salesStartAt)} readOnly={locked} />
-      <TextField id={`${prefix}-last`} name="lastDay" label="Last sales day (WIB)" type="date" defaultValue={program === undefined ? undefined : lastSalesDay(program.salesEndAt)} readOnly={locked} />
-      <TextField id={`${prefix}-grace`} name="graceDays" label="Grace days" type="number" inputMode="numeric" defaultValue={program?.graceDays ?? 30} readOnly={locked} />
+      <TextField id={`${prefix}-last`} name="lastDay" label="Last sales day (WIB)" type="date" defaultValue={program === undefined ? undefined : lastSalesDay(program.salesEndAt)} readOnly={locked} hint={dateHint} />
+      <TextField id={`${prefix}-grace`} name="graceDays" label="Grace days" type="number" inputMode="numeric" defaultValue={program?.graceDays ?? 30} readOnly={locked} hint={dateHint} />
       <TextField id={`${prefix}-points`} name="defaultPoints" label="Default points" type="number" inputMode="numeric" defaultValue={program?.defaultPoints ?? 10} />
       <TextField id={`${prefix}-timer`} name="defaultTimerSeconds" label="Default timer (seconds)" type="number" inputMode="numeric" defaultValue={program?.defaultTimerSeconds ?? 20} />
       <TextField id={`${prefix}-top`} name="leaderboardTopN" label="Leaderboard size" type="number" inputMode="numeric" defaultValue={program?.leaderboardTopN ?? 10} />
@@ -125,6 +127,9 @@ export default async function ProgramsPage() {
             <div className="grid gap-4 border-t pt-4 lg:grid-cols-3">
               <ActionForm action={rescheduleProgramAction} submitLabel="Reschedule" variant="outline" testId="program-reschedule">
                 <p className="text-sm font-medium">Reschedule (extend only)</p>
+                <p className="text-xs text-muted-foreground">
+                  Grace counts from the last sales day. Trivia sets already open stay open for every buyer; the locked ones are spread again from tomorrow to the new last grace day (one a day when there are enough days).
+                </p>
                 <input type="hidden" name="programId" value={program.id} />
                 <TextField id={`resched-last-${program.id}`} name="lastDay" label="New last sales day (WIB)" type="date" defaultValue={lastSalesDay(program.salesEndAt)} />
                 <TextField id={`resched-grace-${program.id}`} name="graceDays" label="New grace days" type="number" inputMode="numeric" defaultValue={program.graceDays} />

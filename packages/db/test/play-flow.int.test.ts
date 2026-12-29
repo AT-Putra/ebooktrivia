@@ -15,12 +15,13 @@
 //   - after the grace end nothing starts or is served (closed), while a question served before it still counts;
 //   - the leaderboard: the final order (compareFinal, D4) with the snapshot's total time (D8), masked, eligible
 //     players only; the player's own rank; an oracle: the live order of random play equals the snapshot's;
-//   - the unlock floor: a set once shown open stays open after an extend-only reschedule.
+//   - the unlock floor: a set once shown open stays open;
+//   - a date extension: every buyer keeps the sets open at that moment, the locked ones are spread again from that day.
 import { randomInt } from "node:crypto";
 import postgres from "postgres";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import { asRole, first, sql, sqlState } from "./db.ts";
-import { createPlayer, createProgram, createTriviaSet, type Question } from "./fixtures.ts";
+import { createLandingPage, createPlayer, createProgram, createTriviaSet, orderRow, type Question } from "./fixtures.ts";
 
 type Json = Record<string, unknown>;
 const DEVICE = Buffer.alloc(32, 1);
@@ -521,24 +522,113 @@ describe("the live leaderboard (play_leaderboard, play_standing)", () => {
   });
 });
 
+/** 10 sets, sales end in 1 day without grace, paid 1 day ago: A = 3 days, so day 1 opens 1 + floor(1 * 9 / 2) = 5 sets. */
+async function lateBuyer() {
+  const { programId, productId } = await createProgram();
+  const sets: string[] = [];
+  for (let n = 1; n <= 10; n++) sets.push((await createTriviaSet(programId, n)).setId);
+  await sql`UPDATE programs SET sales_start_at = now() - interval '10 days', sales_end_at = now() + interval '1 day', grace_days = 0 WHERE id = ${programId}`;
+  const { playerId } = await createPlayer({ programId, eligible: true });
+  await sql`UPDATE player_programs SET first_paid_at = now() - interval '1 day' WHERE player_id = ${playerId}`;
+  return { programId, productId, playerId, sets };
+}
+
+// Owner decision 2026-12-29 (triggers.sql programs_rebase_unlocks).
+describe("a date extension spreads the locked sets again", () => {
+  const base = async (playerId: string) =>
+    first(await sql<{ at: Date | null; count: number | null; floor: number }[]>`SELECT unlock_base_at AS at, unlock_base_count AS count, unlock_floor AS floor FROM player_programs WHERE player_id = ${playerId}`);
+  const extend = (programId: string, set: string) => asRole("admin_rw", (tx) => tx.unsafe(`UPDATE public.programs SET ${set} WHERE id = $1`, [programId]));
+  /** Moves the player's whole schedule `days` days into the past (the database is the clock). */
+  const later = (playerId: string, days: number) =>
+    sql`UPDATE player_programs SET first_paid_at = first_paid_at - make_interval(days => ${days}), unlock_base_at = unlock_base_at - make_interval(days => ${days}) WHERE player_id = ${playerId}`;
+
+  it("a buyer who never opened the page keeps the 5 open sets, and the 6th opens the next day", async () => {
+    const { programId, playerId, sets } = await lateBuyer();
+    expect(await base(playerId)).toEqual({ at: null, count: null, floor: 0 });
+    await extend(programId, "grace_days = 60");
+    expect(await base(playerId)).toEqual({ at: expect.any(Date) as Date, count: 5, floor: 0 });
+    await start(playerId, sets[4] ?? "");
+    expect(await sqlState(start(playerId, sets[5] ?? ""))).toBe("ET142");
+    await later(playerId, 1);
+    await start(playerId, sets[5] ?? "");
+    expect(await sqlState(start(playerId, sets[6] ?? ""))).toBe("ET142");
+    // A second extension (this time of the sales end) counts again from the 6 sets open now.
+    await extend(programId, "sales_end_at = sales_end_at + interval '7 days'");
+    expect((await base(playerId)).count).toBe(6);
+    expect(await sqlState(start(playerId, sets[6] ?? ""))).toBe("ET142");
+    await later(playerId, 1);
+    await start(playerId, sets[6] ?? "");
+  });
+
+  it("counts a floor and started sets above the formula, and only a change of the dates counts", async () => {
+    const { programId, playerId } = await lateBuyer();
+    await sql`UPDATE player_programs SET unlock_floor = 7 WHERE player_id = ${playerId}`;
+    await extend(programId, "name = 'Renamed', default_points = 20, grace_days = grace_days");
+    expect((await base(playerId)).at).toBeNull();
+    await extend(programId, "grace_days = 1");
+    expect((await base(playerId)).count).toBe(7);
+  });
+
+  it("a buyer whose order is in review during the edit keeps the 5 open sets once the Owner marks it paid again", async () => {
+    const { programId, productId, playerId } = await lateBuyer();
+    const order = orderRow({ programId, productId, landingPageId: await createLandingPage(programId) });
+    await sql`INSERT INTO orders ${sql({ ...order, player_id: playerId, status: "review", review_since: new Date() })}`;
+    await sql`UPDATE orders SET paid_at = (SELECT first_paid_at FROM player_programs WHERE player_id = ${playerId}) WHERE player_id = ${playerId}`;
+    await sql`UPDATE player_programs SET first_paid_at = NULL, eligible = false WHERE player_id = ${playerId}`;
+    await extend(programId, "grace_days = 60");
+    expect((await base(playerId)).count).toBe(5);
+    await sql`UPDATE player_programs SET first_paid_at = (SELECT paid_at FROM orders WHERE player_id = ${playerId}), eligible = true WHERE player_id = ${playerId}`;
+    expect(await asRole("public_rw", async (tx) => first(await tx<{ n: number }[]>`SELECT public.play_note_unlocked(${playerId}, ${programId}) AS n`).n)).toBe(5);
+  });
+
+  it("the console's edit (it locks the program first) waits for a payment in progress and counts that buyer too", async () => {
+    const { programId } = await lateBuyer();
+    const { id: buyer } = first(await sql<{ id: string }[]>`INSERT INTO players (phone, name) VALUES ('+628119876503', 'Pembeli') RETURNING id`);
+    let edit: Promise<unknown> = Promise.resolve();
+    await sql.begin(async (payment) => {
+      await payment`INSERT INTO player_programs (player_id, program_id, first_paid_at, eligible) VALUES (${buyer}, ${programId}, clock_timestamp(), true)`;
+      edit = asRole("admin_rw", async (tx) => {
+        await tx`SELECT 1 FROM public.programs WHERE id = ${programId} FOR UPDATE`;
+        await tx`UPDATE public.programs SET grace_days = 60 WHERE id = ${programId}`;
+      });
+      await payment`SELECT pg_sleep(0.3)`;
+    });
+    await edit;
+    expect((await base(buyer)).count).toBe(1);
+  });
+
+  it("leaves a player who never paid, and one whose payment a direct UPDATE cannot see yet, on their own purchase day", async () => {
+    const { programId } = await lateBuyer();
+    const { playerId: unpaid } = await createPlayer({ programId, eligible: false });
+    const { id: buyer } = first(await sql<{ id: string }[]>`INSERT INTO players (phone, name) VALUES ('+628119876501', 'Pembeli') RETURNING id`);
+    await sql.begin(async (payment) => {
+      await payment`INSERT INTO player_programs (player_id, program_id, first_paid_at, eligible) VALUES (${buyer}, ${programId}, clock_timestamp(), true)`;
+      await extend(programId, "grace_days = 60"); // on another connection, committed first
+    });
+    expect((await base(unpaid)).at).toBeNull();
+    expect((await base(buyer)).at).toBeNull();
+  });
+
+  it("neither the public app nor the console writes the base itself", async () => {
+    const { playerId } = await lateBuyer();
+    for (const role of ["public_rw", "admin_rw"] as const) {
+      expect(await sqlState(asRole(role, (tx) => tx`UPDATE public.player_programs SET unlock_base_at = now(), unlock_base_count = 10 WHERE player_id = ${playerId}`)), role).toBe("42501");
+    }
+  });
+});
+
 describe("the unlock floor (play_note_unlocked)", () => {
-  it("keeps a set the player saw open unlocked after an extend-only reschedule", async () => {
-    const { programId } = await createProgram();
-    const sets = [];
-    for (let n = 1; n <= 10; n++) sets.push((await createTriviaSet(programId, n)).setId);
-    const { playerId } = await createPlayer({ programId, eligible: true });
-    // Sales end in 1 day without grace, paid 1 day ago: A = 3 days for 10 sets, day 1 -> 1 + floor(1 * 9 / 2) = 5.
-    await sql`UPDATE programs SET sales_start_at = now() - interval '10 days', sales_end_at = now() + interval '1 day', grace_days = 0 WHERE id = ${programId}`;
-    await sql`UPDATE player_programs SET first_paid_at = now() - interval '1 day' WHERE player_id = ${playerId}`;
+  it("keeps a set the player saw open unlocked when the first payment that stands moves later", async () => {
+    const { programId, playerId, sets } = await lateBuyer();
     const note = () => asRole("public_rw", async (tx) => first(await tx<{ n: number }[]>`SELECT public.play_note_unlocked(${playerId}, ${programId}) AS n`).n);
     const seen = await note();
     expect(seen).toBe(5);
-    // Grace 0 -> 60 days (extend-only): the formula alone now unlocks 2 (one a day), the floor keeps the 5 shown.
-    await sql`UPDATE programs SET grace_days = 60 WHERE id = ${programId}`;
+    // The first order is refunded, one paid today stands: the formula alone now unlocks 1, the floor keeps the 5 shown.
+    await sql`UPDATE player_programs SET first_paid_at = now() WHERE player_id = ${playerId}`;
     const formula = first(await sql<{ n: number }[]>`
       SELECT public.play_unlocked_count(p.sales_end_at, p.grace_days, 10, pp.first_paid_at, clock_timestamp(), 0, 0) AS n
         FROM programs p JOIN player_programs pp ON pp.program_id = p.id WHERE p.id = ${programId} AND pp.player_id = ${playerId}`).n;
-    expect(formula).toBe(2);
+    expect(formula).toBe(1);
     expect(await note()).toBe(seen);
     await start(playerId, sets[seen - 1] ?? "");
     expect(await sqlState(start(playerId, sets[seen] ?? ""))).toBe("ET142");

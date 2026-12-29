@@ -491,7 +491,7 @@ describe("properties over random programs and purchase dates", () => {
   });
 });
 
-describe("review fixes: floor after an extend-only reschedule (item 2)", () => {
+describe("review fixes: the floor alone, without a base (item 2)", () => {
   const program = { salesEnd: wib("2027-07-01"), setCount: 90 };
   const buyer = { ...program, graceDays: 30, firstPaidAt: wib("2027-06-30", "10:15:00.000") };
   const now = wib("2027-07-05", "12:00:00.000");
@@ -519,6 +519,88 @@ describe("review fixes: floor after an extend-only reschedule (item 2)", () => {
     expect(() => unlockedCount({ ...buyer, now, attempted: 0, floor: 91 })).toThrow(RangeError);
     expect(() => unlockedCount({ ...buyer, now, attempted: 0, floor: -1 })).toThrow(RangeError);
     expect(() => unlockedCount({ ...buyer, now, attempted: 0, floor: 1.5 })).toThrow(RangeError);
+  });
+});
+
+describe("re-spread after a date extension (base = the count open at the edit, Owner decision 2026-12-29)", () => {
+  const program = { salesEnd: wib("2027-07-01"), setCount: 90 };
+  const late = { ...program, graceDays: 30, firstPaidAt: wib("2027-06-30", "10:15:00.000") };
+  const edit = wib("2027-07-05", "12:00:00.000");
+  const extended = { ...late, graceDays: 60, base: { at: edit, count: 15 } };
+
+  it("a late buyer keeps the 15 open sets and gets the other 75 at 1-2 a day from the next day, the last on 08-29", () => {
+    expect(count(late, edit)).toBe(15);
+    expect(count(extended, edit)).toBe(15);
+    expect(count(extended, wib("2027-07-05", "23:59:59.999"))).toBe(15);
+    const perDay: number[] = [];
+    for (let day = dayOf(edit.getTime()) + 1; day <= dayOf(wib("2027-08-29").getTime()); day++) {
+      perDay.push(count(extended, startOfDay(day)) - count(extended, startOfDay(day) - 1));
+    }
+    expect(perDay).toHaveLength(55);
+    expect(new Set(perDay)).toEqual(new Set([1, 2]));
+    expect(perDay.reduce((a, b) => a + b, 0)).toBe(75);
+    expect(count(extended, wib("2027-08-28", "23:59:59.999"))).toBeLessThan(90);
+    expect(count(extended, wib("2027-08-29"))).toBe(90);
+  });
+
+  it("the countdown and the locked tiles follow the new schedule", () => {
+    expect(nextUnlockAt({ ...extended, now: edit })).toEqual(wib("2027-07-06"));
+    expect(setUnlocksAt(extended, 16)).toEqual(wib("2027-07-06"));
+    expect(setUnlocksAt(extended, 90)).toEqual(wib("2027-08-29"));
+  });
+
+  it("an early buyer on one set a day sees no change", () => {
+    const early = { ...program, graceDays: 30, firstPaidAt: wib("2027-04-01", "10:15:00.000") };
+    const at = wib("2027-04-20", "08:00:00.000");
+    const after = { ...early, graceDays: 60, base: { at, count: count(early, at) } };
+    for (let day = dayOf(at.getTime()); day <= dayOf(wib("2027-07-01").getTime()); day++) {
+      expect(count(after, startOfDay(day + 1) - 1)).toBe(count(early, startOfDay(day + 1) - 1));
+    }
+  });
+
+  it("a base older than the first payment that still stands is ignored (refund, then a new purchase)", () => {
+    const again = { ...extended, firstPaidAt: wib("2027-07-20", "09:00:00.000") };
+    const plain = { ...again, base: null };
+    expect(count(again, wib("2027-07-20", "09:00:00.000"))).toBe(1);
+    for (const date of ["2027-07-21", "2027-08-10", "2027-08-29"]) expect(count(again, wib(date))).toBe(count(plain, wib(date)));
+  });
+
+  it("rejects an invalid base", () => {
+    expect(() => count({ ...extended, base: { at: edit, count: -1 } }, edit)).toThrow(RangeError);
+    expect(() => count({ ...extended, base: { at: new Date(Number.NaN), count: 1 } }, edit)).toThrow(RangeError);
+  });
+
+  it("any two extensions: nothing locks again, no gap of more than a day's rounding, every set open on the last D_end", () => {
+    const step = fc.record({ sales: fc.integer({ min: 0, max: 40 }), grace: fc.integer({ min: 0, max: 40 }), at: fc.nat() }).filter((x) => x.sales + x.grace > 0);
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 120 }), fc.integer({ min: 0, max: 60 }), fc.nat({ max: 80 * DAY }), step, step, (setCount, graceDays, before, one, two) => {
+        const salesEnd = wib("2027-07-01");
+        let schedule: UnlockSchedule = { salesEnd, graceDays, setCount, firstPaidAt: new Date(salesEnd.getTime() - 1 - before) };
+        let from = schedule.firstPaidAt.getTime();
+        for (const x of [one, two]) {
+          const end = startOfDay(lastPlayDay(schedule.salesEnd, schedule.graceDays) + 1);
+          const at = from + (x.at % (end - from));
+          const open = count(schedule, at);
+          schedule = { ...schedule, salesEnd: new Date(schedule.salesEnd.getTime() + x.sales * DAY), graceDays: schedule.graceDays + x.grace, base: { at: new Date(at), count: open } };
+          from = at;
+          const today = dayOf(at);
+          const lastDay = lastPlayDay(schedule.salesEnd, schedule.graceDays);
+          expect(count(schedule, at)).toBe(today === lastDay ? setCount : open);
+          expect(count(schedule, startOfDay(lastDay))).toBe(setCount);
+          const locked = setCount - open;
+          const pace = lastDay === today ? 0 : locked / (lastDay - today);
+          let previous = open;
+          for (let day = today + 1; day <= lastDay; day++) {
+            const now = count(schedule, startOfDay(day));
+            const opened = now - previous;
+            // One a day until all are open when there are enough days, else floor/ceil of the even pace.
+            if (pace <= 1) expect(opened).toBe(previous < setCount ? 1 : 0);
+            else expect([Math.floor(pace), Math.ceil(pace)]).toContain(opened);
+            previous = now;
+          }
+        }
+      }),
+    );
   });
 });
 

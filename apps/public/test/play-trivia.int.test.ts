@@ -18,8 +18,10 @@ import { capProviders } from "../src/lib/cap-routes.ts";
 import { createPlayAuth, PLAY_SESSION_COOKIE } from "../src/lib/play/auth.ts";
 import { createPlayDb } from "../src/lib/play/db.ts";
 import { handleLogoutAll, handleMagicLink, loadOtpSettings, type PlayDeps, readPlayer, withPlayer } from "../src/lib/play/handlers.ts";
+import { programView } from "../src/lib/play/grid.ts";
 import { createTopCache } from "../src/lib/play/leaderboard-cache.ts";
 import { handleAnswer, handleCurrent, handleStartSet, LEADERBOARD_LIMITS, leaderboardHandler, limitPageLoad, PAGE_LIMITS, type PlayerHandler } from "../src/lib/play/trivia.ts";
+import { programPage } from "../src/lib/play/trivia-data.ts";
 import { CAPTCHA_KEY, DOMAIN, freshIp, one, publicSql, root, SMALL_CHALLENGES, suffix, uniquePhone, valkey } from "./support.ts";
 
 const PLAY_ORIGIN = `https://play.${DOMAIN}`;
@@ -218,6 +220,28 @@ describe("the question flow over HTTP", () => {
   });
 });
 
+describe("the trivia page after a date extension", () => {
+  it("shows the open sets still open and the locked ones on the new schedule, the last on the new last grace day", async () => {
+    const DAY = 86_400_000;
+    const q = await program(10);
+    // The last sales day is tomorrow, no grace; paid yesterday: 5 of 10 sets are open today, all of them tomorrow.
+    await root`UPDATE programs SET sales_start_at = now() - interval '10 days', grace_days = 0,
+      sales_end_at = (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') + interval '2 days') AT TIME ZONE 'Asia/Jakarta' WHERE id = ${q.id}`;
+    const me = await signedIn(q.id);
+    await root`UPDATE player_programs SET first_paid_at = now() - interval '1 day' WHERE player_id = ${me.id}`;
+    const { slug } = await one(root<{ slug: string }[]>`SELECT slug FROM programs WHERE id = ${q.id}`);
+    await root`UPDATE programs SET grace_days = 2 WHERE id = ${q.id}`;
+    const page = await programPage(publicSql, me.id, slug);
+    if (page === null) throw new Error("no page");
+    const view = programView(page);
+    const tomorrow = page.salesEnd.getTime() - DAY;
+    expect(view.unlocked).toBe(5);
+    expect(view.nextUnlockAt).toEqual(new Date(tomorrow));
+    // 5 locked sets over 3 days: 1, 2, 2.
+    expect(view.tiles.slice(5).map((t) => ((t.unlocksAt?.getTime() ?? 0) - tomorrow) / DAY)).toEqual([0, 1, 1, 2, 2]);
+  });
+});
+
 describe("the leaderboard over HTTP", () => {
   it("answers the masked top N (cached 5 s) with the player's own rank fresh; another program is 403; refreshes are limited", async () => {
     const p = await program(1);
@@ -303,7 +327,7 @@ describe("oracles: sql/play.sql against @ebooktrivia/core", () => {
   const DAY = 86_400_000;
 
   it("play_unlocked_count equals core unlockedCount (max rule) on random schedules, times and floors", async () => {
-    const cases = Array.from({ length: 400 }, () => {
+    const cases = Array.from({ length: 800 }, (_, i) => {
       const setCount = randomInt(0, 120);
       const salesEnd = new Date(Date.UTC(2027, 0, 1) + randomInt(0, 400) * DAY + randomInt(0, DAY));
       const graceDays = randomInt(0, 90);
@@ -311,18 +335,20 @@ describe("oracles: sql/play.sql against @ebooktrivia/core", () => {
       const now = new Date(firstPaidAt.getTime() + randomInt(-2 * DAY, 300 * DAY));
       const attempted = setCount === 0 ? 0 : randomInt(0, setCount + 1);
       const floor = setCount === 0 ? 0 : randomInt(0, setCount + 1);
-      return { setCount, salesEnd, graceDays, firstPaidAt, now, attempted, floor };
+      // Half the cases with a base (the last date extension), some of them older than the first payment (ignored).
+      const base = i % 2 === 0 ? null : { at: new Date(firstPaidAt.getTime() + randomInt(-5 * DAY, 100 * DAY)), count: randomInt(0, setCount + 1) };
+      return { setCount, salesEnd, graceDays, firstPaidAt, now, attempted, floor, base };
     });
     // Day boundaries exactly: 00:00 WIB and one millisecond before.
     const boundary = new Date(Date.UTC(2027, 5, 9, 17));
     cases.push(
-      { setCount: 90, salesEnd: new Date(Date.UTC(2027, 5, 30, 17)), graceDays: 30, firstPaidAt: new Date(Date.UTC(2027, 5, 1, 3)), now: boundary, attempted: 0, floor: 0 },
-      { setCount: 90, salesEnd: new Date(Date.UTC(2027, 5, 30, 17)), graceDays: 30, firstPaidAt: new Date(Date.UTC(2027, 5, 1, 3)), now: new Date(boundary.getTime() - 1), attempted: 0, floor: 0 },
+      { setCount: 90, salesEnd: new Date(Date.UTC(2027, 5, 30, 17)), graceDays: 30, firstPaidAt: new Date(Date.UTC(2027, 5, 1, 3)), now: boundary, attempted: 0, floor: 0, base: null },
+      { setCount: 90, salesEnd: new Date(Date.UTC(2027, 5, 30, 17)), graceDays: 30, firstPaidAt: new Date(Date.UTC(2027, 5, 1, 3)), now: new Date(boundary.getTime() - 1), attempted: 0, floor: 0, base: null },
     );
     const rows = await root<{ i: number; n: number }[]>`
-      SELECT c.i, public.play_unlocked_count(c.sales_end, c.grace_days, c.set_count, c.first_paid_at, c.now, c.attempted, c.floor) AS n
-        FROM jsonb_to_recordset(${JSON.stringify(cases.map((c, i) => ({ i, sales_end: c.salesEnd.toISOString(), grace_days: c.graceDays, set_count: c.setCount, first_paid_at: c.firstPaidAt.toISOString(), now: c.now.toISOString(), attempted: c.attempted, floor: c.floor })))}::text::jsonb)
-             AS c(i int, sales_end timestamptz, grace_days int, set_count int, first_paid_at timestamptz, now timestamptz, attempted int, floor int)
+      SELECT c.i, public.play_unlocked_count(c.sales_end, c.grace_days, c.set_count, c.first_paid_at, c.now, c.attempted, c.floor, c.base_at, c.base_count) AS n
+        FROM jsonb_to_recordset(${JSON.stringify(cases.map((c, i) => ({ i, sales_end: c.salesEnd.toISOString(), grace_days: c.graceDays, set_count: c.setCount, first_paid_at: c.firstPaidAt.toISOString(), now: c.now.toISOString(), attempted: c.attempted, floor: c.floor, base_at: c.base?.at.toISOString() ?? null, base_count: c.base?.count ?? null })))}::text::jsonb)
+             AS c(i int, sales_end timestamptz, grace_days int, set_count int, first_paid_at timestamptz, now timestamptz, attempted int, floor int, base_at timestamptz, base_count int)
        ORDER BY c.i`;
     expect(rows.map((r) => r.n)).toEqual(cases.map((c) => unlockedCount(c)));
   });

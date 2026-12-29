@@ -185,7 +185,10 @@ export async function updateProgram(sql: Sql, id: string, input: ProgramFields):
   });
 }
 
-/** Extend-only reschedule: a later (or the same) last sales day and more (or the same) grace days. */
+/**
+ * Extend-only reschedule: a later (or the same) last sales day and more (or the same) grace days. The database keeps every
+ * buyer's open sets and spreads the locked ones again from today (sql/triggers.sql programs_rebase_unlocks).
+ */
 export async function rescheduleProgram(sql: Sql, id: string, change: { readonly lastDay: string; readonly graceDays: number }): Promise<void> {
   await audited(sql, async (tx, audit) => {
     const current = await lockRow(tx, id);

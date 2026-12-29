@@ -54,10 +54,18 @@ export const playerPrograms = pgTable(
     eligible: boolean("eligible").notNull().default(false),
     /**
      * US-027, the unlock floor of core unlock.ts: the highest number of sets the schedule formula has unlocked for
-     * this player so far, so an extend-only reschedule (more grace days) never locks again a set the player was
-     * shown as open. Raised (never lowered) only by public.play_note_unlocked (sql/play.sql).
+     * this player so far, so a set the player was shown as open never locks again. Raised (never lowered) only by
+     * public.play_note_unlocked (sql/play.sql).
      */
     unlockFloor: integer("unlock_floor").notNull().default(0),
+    /**
+     * The unlock base of core unlock.ts: when the program's dates were last extended, and how many sets were open for
+     * this player then; the sets still locked are spread from that day to the new end. Both NULL before any extension
+     * of a program the player has paid for. Written by the trigger programs_rebase_unlocks (sql/triggers.sql); no app code
+     * writes them (worker_rw could: it maintains this table).
+     */
+    unlockBaseAt: tstz("unlock_base_at"),
+    unlockBaseCount: integer("unlock_base_count"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -66,6 +74,7 @@ export const playerPrograms = pgTable(
     index("player_programs_program_eligible_idx").on(t.programId, t.eligible),
     check("player_programs_eligible_paid_check", sql`NOT ${t.eligible} OR ${t.firstPaidAt} IS NOT NULL`),
     nonNegative("player_programs_unlock_floor_check", t.unlockFloor),
+    check("player_programs_unlock_base_check", sql`(${t.unlockBaseAt} IS NULL) = (${t.unlockBaseCount} IS NULL) AND coalesce(${t.unlockBaseCount}, 0) >= 0`),
   ],
 );
 

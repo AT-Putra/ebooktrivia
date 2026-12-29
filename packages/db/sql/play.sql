@@ -90,8 +90,8 @@
 --   play_standing    the player's own rank by the same order, always fresh (the app caches only the top N):
 --                    1 + the players ahead, counted by the same tuple comparison on the ranking index.
 --   play_note_unlocked  raises the player's unlock floor (player_programs.unlock_floor, core unlock.ts's
---                    floor contract) to what the schedule formula unlocks now, so an extend-only reschedule
---                    never locks a set the player has seen open.
+--                    floor contract) to what the schedule formula unlocks now, so a set the player has seen open
+--                    never locks again.
 --
 -- Deadlocks: the play guard takes the shared contest lock AFTER the row lock of the row it writes, and an
 -- exclusive holder (the results snapshot, a re-score, a deadline extension) takes the contest lock BEFORE the
@@ -134,8 +134,12 @@ SELECT pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', false);
 -- THE SQL copy of core unlock.ts unlockedCount (apps/public/test/play-trivia.int.test.ts checks the two against
 -- each other on random schedules): the number of sets (by position, 1..S) unlocked for a player at p_now,
 -- max(formula, attempted, floor). WIB days: floor((epoch + 7 h) / 1 day); D_end = the WIB day of
--- sales_end - 1 ms, plus grace_days; A = max(1, D_end - p + 1) with p the WIB day of the first payment; i = the
--- WIB day of p_now - p. Nothing before the payment instant (and nothing without one). SECURITY INVOKER.
+-- sales_end - 1 ms, plus grace_days. The formula counts from a start: the base saved at the last date extension
+-- (p_base_at, p_base_count: triggers.sql programs_rebase_unlocks), or without one (or with one older than the first
+-- payment) 1 set at the first payment. i = the WIB days from the start to p_now, d = those from the start to D_end;
+-- the S - count sets still locked at the start open one a day when d allows it, else spread evenly, the last on D_end.
+-- Nothing before the payment instant (and nothing without one). The base parameters default to NULL because the
+-- previous release's tests run on this schema (CI migration-compat). SECURITY INVOKER.
 CREATE OR REPLACE FUNCTION public.play_unlocked_count(
   p_sales_end timestamptz,
   p_grace_days integer,
@@ -143,7 +147,9 @@ CREATE OR REPLACE FUNCTION public.play_unlocked_count(
   p_first_paid_at timestamptz,
   p_now timestamptz,
   p_attempted integer,
-  p_floor integer
+  p_floor integer,
+  p_base_at timestamptz DEFAULT NULL,
+  p_base_count integer DEFAULT NULL
 )
   RETURNS integer
   LANGUAGE sql
@@ -157,17 +163,22 @@ AS $fn$
       ELSE (
         SELECT CASE
                  WHEN y.i < 0 THEN 0
-                 WHEN y.a >= p_set_count THEN LEAST(p_set_count::bigint, y.i + 1)
-                 WHEN y.a = 1 OR y.i >= y.a - 1 THEN p_set_count
-                 ELSE 1 + (y.i * (p_set_count - 1)) / (y.a - 1)
+                 WHEN y.i >= y.d THEN p_set_count
+                 WHEN y.d >= p_set_count - y.n THEN LEAST(p_set_count::bigint, y.n + y.i)
+                 ELSE y.n + (y.i * (p_set_count - y.n)) / y.d
                END
           FROM (
-            SELECT x.now_day - x.paid_day AS i, GREATEST(1, x.end_day - x.paid_day + 1) AS a
+            SELECT x.n, x.now_day - x.start_day AS i, x.end_day - x.start_day AS d
               FROM (
-                SELECT floor((extract(epoch FROM p_now) + 25200) / 86400)::bigint AS now_day,
-                       floor((extract(epoch FROM p_first_paid_at) + 25200) / 86400)::bigint AS paid_day,
+                SELECT b.n,
+                       floor((extract(epoch FROM p_now) + 25200) / 86400)::bigint AS now_day,
+                       floor((extract(epoch FROM b.start_at) + 25200) / 86400)::bigint AS start_day,
                        floor((extract(epoch FROM p_sales_end - interval '1 millisecond') + 25200) / 86400)::bigint
                          + p_grace_days AS end_day
+                  FROM (
+                    SELECT CASE WHEN p_base_at >= p_first_paid_at THEN p_base_at ELSE p_first_paid_at END AS start_at,
+                           CASE WHEN p_base_at >= p_first_paid_at THEN p_base_count ELSE 1 END AS n
+                  ) b
               ) x
           ) y
       )
@@ -343,7 +354,7 @@ DECLARE
 BEGIN
   SELECT public.play_unlocked_count(p.sales_end_at, p.grace_days,
            (SELECT count(*) FROM public.trivia_sets s WHERE s.program_id = p.id)::integer,
-           pp.first_paid_at, clock_timestamp(), 0, 0),
+           pp.first_paid_at, clock_timestamp(), 0, 0, pp.unlock_base_at, pp.unlock_base_count),
          pp.unlock_floor
     INTO v_formula, v_floor
     FROM public.player_programs pp JOIN public.programs p ON p.id = pp.program_id
@@ -377,6 +388,8 @@ DECLARE
   v_eligible boolean;
   v_first_paid timestamptz;
   v_floor integer;
+  v_base_at timestamptz;
+  v_base_count integer;
   v_rank integer;
   v_set_count integer;
   v_attempted integer;
@@ -385,8 +398,9 @@ BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'play must run under READ COMMITTED' USING ERRCODE = 'ET146';
   END IF;
-  SELECT s.program_id, p.status, p.sales_end_at, p.grace_days, pp.eligible, pp.first_paid_at, pp.unlock_floor
-    INTO v_program, v_status, v_sales_end, v_grace_days, v_eligible, v_first_paid, v_floor
+  SELECT s.program_id, p.status, p.sales_end_at, p.grace_days, pp.eligible, pp.first_paid_at, pp.unlock_floor,
+         pp.unlock_base_at, pp.unlock_base_count
+    INTO v_program, v_status, v_sales_end, v_grace_days, v_eligible, v_first_paid, v_floor, v_base_at, v_base_count
     FROM public.trivia_sets s
     JOIN public.programs p ON p.id = s.program_id
     LEFT JOIN public.player_programs pp ON pp.program_id = s.program_id AND pp.player_id = p_player_id
@@ -409,7 +423,8 @@ BEGIN
   SELECT count(*)::integer INTO v_attempted
     FROM public.set_attempts a JOIN public.trivia_sets s ON s.id = a.set_id AND s.program_id = v_program
    WHERE a.player_id = p_player_id;
-  IF v_rank > public.play_unlocked_count(v_sales_end, v_grace_days, v_set_count, v_first_paid, clock_timestamp(), v_attempted, v_floor) THEN
+  IF v_rank > public.play_unlocked_count(v_sales_end, v_grace_days, v_set_count, v_first_paid, clock_timestamp(), v_attempted, v_floor,
+                                         v_base_at, v_base_count) THEN
     RAISE EXCEPTION 'the set is still locked for this player' USING ERRCODE = 'ET142';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.questions q WHERE q.set_id = p_set_id) THEN
@@ -850,7 +865,7 @@ BEGIN
 END
 $fn$;
 
-ALTER FUNCTION public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer) OWNER TO trivia_play;
+ALTER FUNCTION public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer, timestamptz, integer) OWNER TO trivia_play;
 ALTER FUNCTION public.play_program_ms(uuid) OWNER TO trivia_play;
 ALTER FUNCTION public.play_ranking(uuid) OWNER TO trivia_play;
 ALTER FUNCTION public.play_settle_answer(uuid) OWNER TO trivia_play;
@@ -865,7 +880,7 @@ ALTER FUNCTION public.play_attempts(uuid, uuid) OWNER TO trivia_play;
 ALTER FUNCTION public.play_leaderboard(uuid, integer) OWNER TO trivia_play;
 ALTER FUNCTION public.play_standing(uuid, uuid) OWNER TO trivia_play;
 
-REVOKE ALL ON FUNCTION public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer)
+REVOKE ALL ON FUNCTION public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer, timestamptz, integer)
   FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, migrator;
 REVOKE ALL ON FUNCTION public.play_program_ms(uuid) FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, migrator;
 REVOKE ALL ON FUNCTION public.play_ranking(uuid) FROM PUBLIC, public_rw, admin_rw, worker_rw, internal_rw, migrator;
@@ -892,6 +907,8 @@ GRANT EXECUTE ON FUNCTION
   public.play_leaderboard(uuid, integer),
   public.play_standing(uuid, uuid)
   TO public_rw;
+-- triggers.sql programs_rebase_unlocks (SECURITY DEFINER, owned by migrator) counts each buyer's open sets with it.
+GRANT EXECUTE ON FUNCTION public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer, timestamptz, integer) TO migrator;
 -- The console's contest report (US-029, apps/admin lib/reports/contest-report.ts) ranks the live board and counts the
 -- players who finished with THE ranking (D4, D8), not a copy of it. SECURITY INVOKER: admin_rw reads the play tables
 -- itself (it holds every table by design); this grants the SQL, not more data.

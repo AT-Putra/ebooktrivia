@@ -321,7 +321,7 @@ describe("SECURITY DEFINER functions (functions.sql, triggers.sql)", () => {
         "public.extend_open_question_deadlines(uuid, timestamptz, timestamptz, text, text, text, inet)",
         "public.program_winners_banner(uuid)",
         "public.record_waha_ack(text, text)",
-        "public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer)",
+        "public.play_unlocked_count(timestamptz, integer, integer, timestamptz, timestamptz, integer, integer, timestamptz, integer)",
         "public.play_ranking(uuid)",
         "public.play_settle_answer(uuid)",
         "public.play_settle_pending(uuid)",
