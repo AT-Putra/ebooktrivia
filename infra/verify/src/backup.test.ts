@@ -146,8 +146,8 @@ describe.skipIf(!hasBash)("a restore-drill VM's worker acts on nothing real (lib
     expect(sh(`drill_worker_env_violations ${file}`).out).toBe("");
   });
 
-  it("provision.sh applies the scrub to worker.env while the marker exists, and host-check.sh asserts it only then", () => {
-    const provision = readFileSync(`${REPO}infra/provision/provision.sh`, "utf8");
+  it("put_env_file (lib.sh, used by provision.sh) applies the scrub to worker.env while the marker exists, and host-check.sh asserts it only then", () => {
+    const provision = readFileSync(`${REPO}infra/provision/lib.sh`, "utf8");
     expect(provision).toMatch(/\[\[ \$dest == "\$ETC\/worker\.env" && -e \$ETC\/drill-vm \]\][\s\S]*drill_scrub_worker_env <"\$rendered"/);
     const hostCheck = readFileSync(`${REPO}infra/verify/host-check.sh`, "utf8");
     expect(hostCheck).toMatch(/if \[\[ -e \$ETC\/drill-vm \]\]; then\n\s+section "restore-drill VM[\s\S]*drill_worker_env_violations "\$ETC\/worker\.env"/);

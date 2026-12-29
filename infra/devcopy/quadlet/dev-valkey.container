@@ -1,0 +1,32 @@
+# The development copy's own Valkey (same ACL users as production's, other passwords).
+[Unit]
+Description=ebooktrivia development copy Valkey
+
+[Container]
+Image=docker.io/valkey/valkey:9.1.3@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+ContainerName=dev-valkey
+Network=dev-data.network:ip=10.89.61.3
+Exec=valkey-server /etc/valkey/valkey.conf --maxmemory 64mb
+EnvironmentFile=/etc/ebooktrivia/devcopy/valkey.env
+User=999:999
+UserNS=keep-id:uid=999,gid=999
+Volume=dev-valkeydata.volume:/data:Z
+Volume=/etc/ebooktrivia/valkey/valkey.conf:/etc/valkey/valkey.conf:ro
+Volume=/etc/ebooktrivia/valkey/dev-users.acl:/etc/valkey/users.acl:ro
+HealthCmd=valkey-cli --user ops --no-auth-warning ping
+HealthInterval=5s
+HealthTimeout=3s
+HealthRetries=10
+Notify=healthy
+LogDriver=journald
+Memory=128m
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+StopTimeout=30
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target

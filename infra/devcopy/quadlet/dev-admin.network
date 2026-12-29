@@ -1,0 +1,9 @@
+# Development copy: Caddy (10.89.62.2) and dev-admin only.
+[Unit]
+Description=ebooktrivia development copy, dev-admin
+
+[Network]
+NetworkName=dev-admin
+Subnet=10.89.62.0/24
+Gateway=10.89.62.1
+Internal=true

@@ -235,6 +235,63 @@ env_value() {
   awk -v k="$2" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { if (v != "") print v }' "$1"
 }
 
+# put_env_file DEST TEMPLATE [DROPPED_KEY...]: see infra/provision/files/env/*.env for the rules. Reads ETC and APP of the script that sources this file.
+put_env_file() {
+  local dest=$1 template=$2 rendered
+  shift 2
+  rendered=$(mktemp)
+  render_env "$dest" "$template" "$@" >"$rendered"
+  if [[ $dest == "$ETC/worker.env" && -e $ETC/drill-vm ]]; then
+    # A restore-drill VM's worker must not push to the real Kuma monitors or hold the keys that open a real send (lib.sh drill_scrub_worker_env).
+    drill_scrub_worker_env <"$rendered" >"$rendered.drill" && mv "$rendered.drill" "$rendered"
+  fi
+  put_file "$dest" 640 root "$APP" <"$rendered"
+  rm -f "$rendered"
+}
+
+# render_env DEST TEMPLATE [DROPPED_KEY...]: the content DEST should have, on stdout. A key
+# already in DEST keeps its value, even an empty one. Otherwise @GEN@ becomes 64 random hex
+# characters, @DOMAIN@ the configured DOMAIN, and @GEN_TOKEN_SHA256@ the SHA-256 of a new random
+# token, which is written to $ETC/glitchtip-hook.token (root, 0600) for the operator. Keys the operator added to DEST stay,
+# except the DROPPED_KEYs (moved elsewhere by this version). Log lines go to stderr. Runs in this
+# shell (only its output is redirected), so the change counter is kept.
+render_env() {
+  local dest=$1 template=$2 line key spec value token
+  shift 2
+  local -A seen=()
+  for key in "$@"; do seen[$key]=1; done
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
+      key=${BASH_REMATCH[1]}
+      spec=${BASH_REMATCH[2]}
+      seen[$key]=1
+      if [[ -f $dest ]] && grep -q "^$key=" "$dest"; then
+        # Present, even empty (an operator's "off"): kept as it is.
+        value=$(env_value "$dest" "$key")
+      elif [[ $spec == "@GEN_TOKEN_SHA256@" ]]; then
+        token=$(random_hex)
+        assert_root_path "$ETC/glitchtip-hook.token"
+        (umask 077 && printf '%s\n' "$token" >"$ETC/glitchtip-hook.token")
+        changed "$ETC/glitchtip-hook.token: new GlitchTip hook token; put it in GlitchTip's webhook URL, then delete the file" >&2
+        value=$(sha256_hex "$token")
+      else
+        value=${spec//@GEN@/$(random_hex)}
+        value=${value//@DOMAIN@/$CFG_DOMAIN}
+      fi
+      printf '%s=%s\n' "$key" "$value"
+    else
+      printf '%s\n' "$line"
+    fi
+  done <"$template"
+  if [[ -f $dest ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $line =~ ^([A-Z_][A-Z0-9_]*)= ]] && [[ -z ${seen[${BASH_REMATCH[1]}]:-} ]]; then
+        printf '%s\n' "$line"
+      fi
+    done <"$dest"
+  fi
+}
+
 # A restore-DRILL VM (the marker /etc/ebooktrivia/drill-vm, docs/restore-drill.md) must not act on the real world: its worker would push to the
 # real Uptime Kuma monitors (a drill's heartbeat would hide a real outage) and, holding the messaging and conversion private keys, open the sealed
 # secrets and drain the restored outbox through real WAHA, SMTP and the adnets' postbacks. Without those two keys the worker has no deliveries, no

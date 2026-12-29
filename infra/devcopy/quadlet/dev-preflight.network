@@ -1,0 +1,9 @@
+# Development copy: Caddy (10.90.65.2) and dev-worker only, for the worker's check of an ebook URL before a WhatsApp send (see infra/quadlet/ebt-preflight.network).
+[Unit]
+Description=ebooktrivia development copy, dev-preflight
+
+[Network]
+NetworkName=dev-preflight
+Subnet=10.90.65.0/24
+Gateway=10.90.65.1
+Internal=true

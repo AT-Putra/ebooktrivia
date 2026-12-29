@@ -1,0 +1,8 @@
+# Development copy: Caddy (10.89.60.2, dev-public's TRUSTED_PROXY_IP), dev-public and dev-worker. Egress for the payment sandboxes, WAHA, SMTP and postbacks.
+[Unit]
+Description=ebooktrivia development copy, dev-edge
+
+[Network]
+NetworkName=dev-edge
+Subnet=10.89.60.0/24
+Gateway=10.89.60.1

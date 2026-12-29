@@ -2,6 +2,7 @@
 # Idempotent PostgreSQL logins for the ebooktrivia apps (plan M4, packages/db/sql/roles.sql).
 #
 #   sudo infra/provision/db-roles.sh [CONFIG]      after postgres.service is running, before migrate
+#   EBT_DB_CONTAINER and EBT_DB_ENV_DIR point it at another server with the same logins (infra/devcopy/devcopy.sh: dev-postgres).
 #
 # Creates or corrects, in the running postgres container (as the superuser, over its local socket):
 #   - the NOLOGIN group roles if they do not exist yet (roles.sql, run by migrate, enforces them);
@@ -23,9 +24,10 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib.sh"
 require_root
 load_config "${1:-/etc/ebooktrivia/provision.env}"
-ETC=/etc/ebooktrivia
+ETC=${EBT_DB_ENV_DIR:-/etc/ebooktrivia}
+CONTAINER=${EBT_DB_CONTAINER:-postgres}
 
-psql_super() { as_app podman exec -i -u postgres postgres psql -X -q -v ON_ERROR_STOP=1 -d postgres "$@"; }
+psql_super() { as_app podman exec -i -u postgres "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -d postgres "$@"; }
 
 # login:group:env file:variable
 LOGINS="ebt_public:public_rw:public.env:DATABASE_URL_PUBLIC
@@ -34,7 +36,7 @@ ebt_worker:worker_rw:worker.env:DATABASE_URL_WORKER
 ebt_internal:internal_rw:internal.env:DATABASE_URL_INTERNAL
 ebt_migrate:migrator:migrate.env:DATABASE_URL"
 
-as_app podman container exists postgres || die "the postgres container is not running (start postgres.service first)"
+as_app podman container exists "$CONTAINER" || die "the $CONTAINER container is not running (start $CONTAINER.service first)"
 
 # SCRAM-SHA-256 verifier for a password, reusing the stored salt and iteration count when the
 # stored verifier already matches (then the output equals the stored value: nothing to change).

@@ -1,0 +1,32 @@
+# The development copy's worker: sandbox payments, real e-mail and WhatsApp to testers, test postbacks.
+[Unit]
+Description=ebooktrivia development copy worker
+Wants=dev-postgres.service dev-valkey.service
+After=dev-postgres.service dev-valkey.service
+
+[Container]
+Image=localhost/ebooktrivia/worker:dev
+Pull=never
+ContainerName=dev-worker
+Network=dev-edge.network:ip=10.89.60.14
+Network=dev-data.network:ip=10.89.61.14
+Network=dev-preflight.network:ip=10.90.65.14
+Exec=node apps/worker/src/main.ts --role=worker
+EnvironmentFile=/etc/ebooktrivia/devcopy/worker.env
+Environment=EBT_APP_MODE=development WORKER_OPS_CHECKS=false WORKER_API_EDGE_ADDRESS=10.90.65.2
+Environment=NODE_OPTIONS=--max-old-space-size=288
+UserNS=keep-id:uid=1000,gid=1000
+Volume=/srv/data/deliverables:/srv/data/deliverables:ro,z
+LogDriver=journald
+Memory=400m
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+StopTimeout=35
+
+[Service]
+Restart=always
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,24 @@
+# One-shot: migrates the development database (the same migrations as production's migrate job, run here first).
+[Unit]
+Description=ebooktrivia development copy migrations (one-shot)
+Requires=dev-postgres.service
+After=dev-postgres.service
+
+[Container]
+Image=localhost/ebooktrivia/worker:dev
+Pull=never
+ContainerName=dev-migrate
+Network=dev-data.network:ip=10.89.61.16
+Exec=node packages/db/src/migrate.ts
+EnvironmentFile=/etc/ebooktrivia/devcopy/migrate.env
+UserNS=keep-id:uid=1000,gid=1000
+LogDriver=journald
+Memory=256m
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+TimeoutStartSec=600

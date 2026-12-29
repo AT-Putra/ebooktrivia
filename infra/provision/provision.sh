@@ -415,63 +415,6 @@ step_egress_guard() {
   if ((LAST_CHANGED)); then systemctl daemon-reload; fi
 }
 
-# put_env_file DEST TEMPLATE [DROPPED_KEY...]: see infra/provision/files/env/*.env for the rules.
-put_env_file() {
-  local dest=$1 template=$2 rendered
-  shift 2
-  rendered=$(mktemp)
-  render_env "$dest" "$template" "$@" >"$rendered"
-  if [[ $dest == "$ETC/worker.env" && -e $ETC/drill-vm ]]; then
-    # A restore-drill VM's worker must not push to the real Kuma monitors or hold the keys that open a real send (lib.sh drill_scrub_worker_env).
-    drill_scrub_worker_env <"$rendered" >"$rendered.drill" && mv "$rendered.drill" "$rendered"
-  fi
-  put_file "$dest" 640 root "$APP" <"$rendered"
-  rm -f "$rendered"
-}
-
-# render_env DEST TEMPLATE [DROPPED_KEY...]: the content DEST should have, on stdout. A key
-# already in DEST keeps its value, even an empty one. Otherwise @GEN@ becomes 64 random hex
-# characters, @DOMAIN@ the configured DOMAIN, and @GEN_TOKEN_SHA256@ the SHA-256 of a new random
-# token, which is written to $ETC/glitchtip-hook.token (root, 0600) for the operator. Keys the operator added to DEST stay,
-# except the DROPPED_KEYs (moved elsewhere by this version). Log lines go to stderr. Runs in this
-# shell (only its output is redirected), so the change counter is kept.
-render_env() {
-  local dest=$1 template=$2 line key spec value token
-  shift 2
-  local -A seen=()
-  for key in "$@"; do seen[$key]=1; done
-  while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
-      key=${BASH_REMATCH[1]}
-      spec=${BASH_REMATCH[2]}
-      seen[$key]=1
-      if [[ -f $dest ]] && grep -q "^$key=" "$dest"; then
-        # Present, even empty (an operator's "off"): kept as it is.
-        value=$(env_value "$dest" "$key")
-      elif [[ $spec == "@GEN_TOKEN_SHA256@" ]]; then
-        token=$(random_hex)
-        assert_root_path "$ETC/glitchtip-hook.token"
-        (umask 077 && printf '%s\n' "$token" >"$ETC/glitchtip-hook.token")
-        changed "$ETC/glitchtip-hook.token: new GlitchTip hook token; put it in GlitchTip's webhook URL, then delete the file" >&2
-        value=$(sha256_hex "$token")
-      else
-        value=${spec//@GEN@/$(random_hex)}
-        value=${value//@DOMAIN@/$CFG_DOMAIN}
-      fi
-      printf '%s=%s\n' "$key" "$value"
-    else
-      printf '%s\n' "$line"
-    fi
-  done <"$template"
-  if [[ -f $dest ]]; then
-    while IFS= read -r line || [[ -n $line ]]; do
-      if [[ $line =~ ^([A-Z_][A-Z0-9_]*)= ]] && [[ -z ${seen[${BASH_REMATCH[1]}]:-} ]]; then
-        printf '%s\n' "$line"
-      fi
-    done <"$dest"
-  fi
-}
-
 step_config_files() {
   step "/etc/ebooktrivia (root-owned) and data directories"
   ensure_dir "$ETC" 750 root "$APP"
@@ -621,6 +564,8 @@ step_quadlets() {
   # shellcheck disable=SC2016 # the ls argument expands in the app user's shell
   while IFS= read -r name; do
     [[ -n $name && -z ${managed[$name]:-} ]] || continue
+    # The development copy's units and its Caddy drop-in belong to infra/devcopy/devcopy.sh, which also removes them.
+    [[ $name == dev-* || $name == caddy.container.d ]] && continue
     app_remove "$qdir/$name"
     any=1
   done < <(app_sh 'ls -A "$1"' "$qdir")

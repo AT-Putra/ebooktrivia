@@ -1,0 +1,199 @@
+# The development copy's sites (EBT_APP_MODE=development), installed by infra/devcopy/devcopy.sh as /etc/caddy/sites/dev.Caddyfile and
+# imported by infra/caddy/Caddyfile, whose snippets (access logs, headers, blocked paths) it uses. DEV_DOMAIN and DEV_WAHA_ALLOWED_CIDRS
+# come from /etc/ebooktrivia/devcopy/caddy.env.
+#
+# Every page a person opens (landing, order, play) first asks dev-public whether this browser holds the pass of the shared password
+# (dev_gate: apps/public/src/lib/dev-gate.ts); without it the browser is sent to the password page. Not asked: the password page itself,
+# the order page's two JSON routes (they need the order's secret id and are fetched without cookies), and api.<DEV_DOMAIN> (webhooks and
+# signed files carry a signature; the landing-page API needs the page's secret key, which only the gated page holds). The console has its
+# own login with a second factor.
+
+(dev_gate) {
+	forward_auth dev-public:3000 {
+		uri /api/v1/dev/gate/check
+		# The app serves the question on the play host only; the page that was asked for travels in X-Forwarded-Host / -Uri.
+		header_up Host play.{$DEV_DOMAIN}
+		header_up X-Forwarded-Host {host}
+		import upstream_headers
+		import upstream_transport
+	}
+}
+
+(dev_public) {
+	reverse_proxy dev-public:3000 {
+		import upstream_headers
+		import upstream_transport
+		lb_try_duration 10s
+		lb_try_interval 250ms
+	}
+}
+
+# Development pages are never indexed.
+(dev_noindex) {
+	header X-Robots-Tag "noindex, nofollow"
+}
+
+admin.{$DEV_DOMAIN} {
+	import https
+	import access_log
+	import app_headers
+	import referrer_default strict-origin-when-cross-origin
+	import blocked_paths
+	import dev_noindex
+	@outside not remote_ip {$ADMIN_ALLOWED_CIDRS}
+	handle @outside {
+		respond 404
+	}
+	handle {
+		request_body {
+			max_size 110MB
+		}
+		reverse_proxy dev-admin:3000 {
+			import upstream_headers
+			import upstream_transport
+			lb_try_duration 10s
+			lb_try_interval 250ms
+		}
+	}
+}
+
+play.{$DEV_DOMAIN} {
+	import https
+	import access_log
+	import app_headers
+	import referrer_default strict-origin-when-cross-origin
+	import blocked_paths
+	import blocked_healthz
+	import dev_noindex
+	handle /api/v1/dev/gate {
+		request_body {
+			max_size 16KB
+		}
+		import dev_public
+	}
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		import dev_gate
+		import dev_public
+	}
+}
+
+order.{$DEV_DOMAIN} {
+	import https
+	import order_access_log
+	import app_headers
+	import referrer_forced strict-origin
+	import blocked_paths
+	import blocked_healthz
+	import dev_noindex
+	header {
+		defer
+		-X-Middleware-Rewrite
+		-X-Nextjs-Rewritten-Path
+		-X-Nextjs-Rewritten-Query
+	}
+	handle /api/v1/order/* {
+		request_body {
+			max_size 1MB
+		}
+		request_header -Cookie
+		import dev_public
+	}
+	handle {
+		# In this order: the gate reads the pass cookie, then no cookie reaches the page (as in production).
+		route {
+			import dev_gate
+			request_header -Cookie
+			import dev_public
+		}
+	}
+}
+
+api.{$DEV_DOMAIN} {
+	bind fd/4 10.90.65.2 {
+		protocols h1 h2
+	}
+	import access_log
+	import app_headers
+	import referrer_default strict-origin-when-cross-origin
+	import blocked_paths
+	import blocked_healthz
+	import dev_noindex
+	handle /api/v1/webhooks/waha {
+		@waha {
+			method POST
+			remote_ip {$DEV_WAHA_ALLOWED_CIDRS}
+			not remote_ip 10.90.65.0/24
+		}
+		handle @waha {
+			request_body {
+				max_size 64KB
+			}
+			import dev_public
+		}
+		handle {
+			respond 404
+		}
+	}
+	handle_path /sdk/* {
+		root * /srv/sdk-dev
+		header {
+			Access-Control-Allow-Origin "*"
+			Cross-Origin-Resource-Policy cross-origin
+			Cache-Control "no-cache"
+		}
+		encode zstd gzip
+		file_server {
+			hide .*
+		}
+	}
+	# The password page lives on the play host alone.
+	handle /api/v1/dev/* {
+		respond 404
+	}
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		import dev_public
+	}
+}
+
+# The copy of the live landing page (dev-sync writes /srv/lp-dev/current), with production's rules for a hosted page.
+landing.{$DEV_DOMAIN} {
+	import https
+	import access_log
+	import blocked_paths
+	import dev_noindex
+	header {
+		defer
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@lp {
+		method GET HEAD
+		path_regexp lpfile (?i)(?:/[^/.]*|\.(?:html?|css|m?js|json|map|txt|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|webm))$
+	}
+	handle @lp {
+		import dev_gate
+		root * /srv/lp-dev/current
+		header Cache-Control "no-cache"
+		@svg path_regexp (?i)\.svg$
+		header @svg Content-Security-Policy "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+		@page not path_regexp (?i)\.svg$
+		# No advertising vendor is allowed here: a test visit or sale must not reach the ad accounts.
+		header @page Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://api.{$DEV_DOMAIN}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.{$DEV_DOMAIN}; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
+		encode zstd gzip
+		file_server {
+			hide .*
+			index index.html
+		}
+	}
+	handle {
+		respond 404
+	}
+}

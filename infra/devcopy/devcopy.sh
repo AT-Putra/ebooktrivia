@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# The development copy (docs/runbooks/development-mode.md): a second, separate set of containers next to production on the same VM, always on
+# the payment sandboxes, behind one shared password. It has its own PostgreSQL and Valkey; dev-sync reads production through one function.
+#
+#   sudo infra/devcopy/devcopy.sh build            images localhost/ebooktrivia/{public,admin,admin-cli,worker}:dev and /srv/sdk-dev, from this checkout
+#   sudo infra/devcopy/devcopy.sh install          config, units, database, logins; starts everything. Safe to run again (also after `build`)
+#   sudo infra/devcopy/devcopy.sh status           what runs, and the proof that no development login gets into production
+#   sudo infra/devcopy/devcopy.sh remove [--data]  stops and removes it, and takes its login out of production; --data also deletes its data
+#
+# Settings: /etc/ebooktrivia/devcopy.env (root, 0600) with DEV_DOMAIN=<domain>, next to production's provision.env.
+#
+# What it changes of production, all undone by `remove`: a drop-in of caddy.container (three networks, the development sites) with one
+# restart of Caddy, and the PostgreSQL login ebt_devsync, which may do nothing but call public.dev_export(). Production's app containers
+# and database are never restarted.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# shellcheck source=infra/provision/lib.sh
+. "$REPO/infra/provision/lib.sh"
+require_root
+load_config "${EBT_PROVISION_CONFIG:-/etc/ebooktrivia/provision.env}"
+APP=$CFG_APP_USER
+MAIN=/etc/ebooktrivia
+ETC=$MAIN/devcopy
+UNITS=(dev-postgres dev-valkey dev-worker dev-public dev-admin dev-sync)
+
+DEV_DOMAIN=$(env_value "$MAIN/devcopy.env" DEV_DOMAIN)
+[[ $DEV_DOMAIN =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "$MAIN/devcopy.env must hold DEV_DOMAIN=<lowercase DNS name>"
+[[ $DEV_DOMAIN != "$CFG_DOMAIN" ]] || die "DEV_DOMAIN is production's DOMAIN"
+
+user_systemctl() { as_app systemctl --user "$@"; }
+prod_psql() { as_app podman exec -i -u postgres postgres psql -X -q -v ON_ERROR_STOP=1 -d ebooktrivia "$@"; }
+dev_psql() { as_app podman exec -i -u postgres dev-postgres psql -X -q -v ON_ERROR_STOP=1 -d ebooktrivia "$@"; }
+quadlet_dir() { printf '%s/.config/containers/systemd' "$(app_home)"; }
+
+build() {
+  local target stage
+  as_app test -r "$REPO/pnpm-lock.yaml" || die "$REPO is not readable by $APP"
+  for target in worker public admin admin-cli; do
+    as_app podman build --pull=missing -f "$REPO/infra/images/app/Containerfile" --target "$target" \
+      --build-arg "ADMIN_ORIGIN=https://admin.$DEV_DOMAIN" -t "localhost/ebooktrivia/$target:dev" "$REPO"
+  done
+  ensure_dir /srv/sdk-dev 750 "$APP" "$APP"
+  stage=$(as_app mktemp -d /srv/sdk-dev/.build.XXXXXX)
+  as_app podman build --pull=missing -f "$REPO/infra/images/app/Containerfile" --target sdk --output "type=local,dest=$stage" "$REPO"
+  # Served with no-cache (dev.Caddyfile), so a file of the same version may be replaced here, unlike production's.
+  # shellcheck disable=SC2016 # expands in the app user's shell
+  app_sh 'chmod 0644 "$1"/* && for f in "$1"/*; do mv -f "$f" "/srv/sdk-dev/$(basename "$f")"; done && rmdir "$1"' "$stage"
+  printf 'built the development images and SDK from %s\n' "$REPO"
+}
+
+# A sealing key pair per scope (base64url X25519), made here once: the development copy's own, so a secret sealed for production cannot be
+# opened here and the other way round. The private half goes to the process that needs it, the public half to those that seal.
+ensure_keys() {
+  local scope file=$ETC/scope-keys.env pem name
+  [[ -f $file ]] || put_file "$file" 600 root root </dev/null
+  for scope in PAYMENT MESSAGING CONVERSIONS; do
+    [[ -n $(env_value "$file" "SECRETS_${scope}_PRIVATE_KEY") ]] && continue
+    pem=$(openssl genpkey -algorithm X25519)
+    {
+      cat "$file"
+      printf 'SECRETS_%s_PRIVATE_KEY=%s\n' "$scope" "$(openssl pkey -outform DER <<<"$pem" | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+      printf 'SECRETS_%s_PUBLIC_KEY=%s\n' "$scope" "$(openssl pkey -pubout -outform DER <<<"$pem" | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+    } >"$file.new"
+    put_file "$file" 600 root root <"$file.new"
+    rm -f "$file.new"
+  done
+  # shellcheck disable=SC2043
+  for name in public:PAYMENT_PRIVATE public:MESSAGING_PUBLIC worker:PAYMENT_PRIVATE worker:MESSAGING_PRIVATE worker:CONVERSIONS_PRIVATE admin:PAYMENT_PUBLIC admin:MESSAGING_PUBLIC admin:CONVERSIONS_PUBLIC; do
+    add_key "$ETC/${name%%:*}.env" "SECRETS_${name#*:}_KEY" "$(env_value "$file" "SECRETS_${name#*:}_KEY")"
+  done
+}
+# add_key FILE KEY VALUE: KEY=VALUE in FILE, replaced when it differs.
+add_key() {
+  [[ $(env_value "$1" "$2") == "$3" ]] && return 0
+  local rendered
+  rendered=$( (grep -v "^$2=" "$1" || true) && printf '%s=%s' "$2" "$3")
+  put_file "$1" 640 root "$APP" <<<"$rendered"
+}
+
+config() {
+  local name dir
+  ensure_dir "$ETC" 750 root "$APP"
+  ensure_dir "$MAIN/caddy/sites" 750 root "$APP"
+  for dir in /srv/lp-dev /srv/lp-dev-admin /srv/data-dev /srv/sdk-dev; do ensure_dir "$dir" 750 "$APP" "$APP"; done
+  for dir in deliverables images question-images; do app_ensure_dir "/srv/data-dev/$dir" 750; done
+  for name in public admin worker migrate internal valkey postgres; do
+    CFG_DOMAIN=$DEV_DOMAIN put_env_file "$ETC/$name.env" "$HERE/env/$name.env"
+  done
+  ensure_keys
+  [[ -f $MAIN/postgres/dev-superuser.pass ]] || put_file "$MAIN/postgres/dev-superuser.pass" 640 root "$APP" < <(random_hex)
+  put_file "$MAIN/postgres/dev-pg_hba.conf" 640 root "$APP" <"$HERE/files/pg_hba.conf"
+  put_file "$MAIN/valkey/dev-users.acl" 640 root "$APP" < <(sed -e "s/@PUBLIC_SHA256@/$(sha256_hex "$(env_value "$ETC/public.env" VALKEY_PASSWORD)")/" \
+    -e "s/@WORKER_SHA256@/$(sha256_hex "$(env_value "$ETC/worker.env" VALKEY_PASSWORD)")/" -e "s/@ADMIN_SHA256@/$(sha256_hex "$(env_value "$ETC/admin.env" VALKEY_PASSWORD)")/" \
+    -e "s/@OPS_SHA256@/$(sha256_hex "$(env_value "$ETC/valkey.env" REDISCLI_AUTH)")/" "$REPO/infra/provision/files/valkey/users.acl.template")
+  # dev-sync: production through ebt_devsync, the development server through its migrate login.
+  local reader
+  reader=$(env_value "$ETC/sync.env" DEV_SYNC_SOURCE_URL)
+  put_file "$ETC/sync.env" 640 root "$APP" < <(printf '%s\n' "# Written by infra/devcopy/devcopy.sh: dev-sync (apps/worker/src/dev-sync.ts)." \
+    "NODE_ENV=production" "LOG_LEVEL=info" "DOMAIN=$DEV_DOMAIN" "DEV_SYNC_SOURCE_URL=${reader:-postgres://ebt_devsync:$(random_hex)@postgres:5432/ebooktrivia}" \
+    "DEV_SYNC_TARGET_URL=$(env_value "$ETC/migrate.env" DATABASE_URL)" "DEV_ACCESS_KEY=$(env_value "$ETC/public.env" DEV_ACCESS_KEY)")
+  put_file "$ETC/caddy.env" 640 root "$APP" < <(printf 'DEV_DOMAIN=%s\nDEV_WAHA_ALLOWED_CIDRS=%s\n' "$DEV_DOMAIN" "$CFG_WAHA_ALLOWED_CIDRS")
+  caddy_changed=$LAST_CHANGED
+  put_file "$MAIN/caddy/sites/dev.Caddyfile" 640 root "$APP" <"$HERE/dev.Caddyfile"
+  ((LAST_CHANGED)) && caddy_changed=1
+  if ! ((${EBT_PROVISION_SIM:-0})); then restorecon -RF "$MAIN/caddy" "$MAIN/postgres" "$MAIN/valkey"; fi
+}
+
+units() {
+  local file name qdir
+  qdir=$(quadlet_dir)
+  for file in "$HERE"/quadlet/*; do
+    name=$(basename "$file")
+    app_put_file "$qdir/$name" 644 <"$file"
+  done
+  app_ensure_dir "$qdir/caddy.container.d" 700
+  app_put_file "$qdir/caddy.container.d/50-devcopy.conf" 644 <"$HERE/files/caddy-devcopy.conf"
+  ((LAST_CHANGED)) && caddy_changed=1
+  user_systemctl daemon-reload
+}
+
+# Production's side: the address rule of the reader, written into the SAME file (the container mounts the file itself, so a renamed copy
+# would only be seen after a restart) and loaded with a reload, and the login with its one right.
+production_reader() {
+  local hba=$MAIN/postgres/pg_hba.conf password verifier
+  if ! grep -qE '^host +ebooktrivia +ebt_devsync ' "$hba"; then
+    local next
+    next=$(sed '/^host .*ebt_migrate /a host    ebooktrivia  ebt_devsync   10.89.51.17/32   scram-sha-256' "$hba")
+    printf '%s\n' "$next" >"$hba"
+    changed "$hba: ebt_devsync from 10.89.51.17"
+  fi
+  [[ $(prod_psql -At -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL" </dev/null) == 0 ]] || die "$hba has an error; nothing was reloaded"
+  prod_psql -c "SELECT pg_reload_conf()" >/dev/null </dev/null
+  # The one function, from this checkout, so production needs no release for the development copy to follow it. One transaction, nothing else
+  # changes; a later production migration creates the same role and function again.
+  {
+    printf '%s\n' "BEGIN; SET LOCAL client_min_messages = warning;" \
+      "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dev_export') THEN CREATE ROLE dev_export NOLOGIN; END IF; END \$\$;" \
+      "GRANT CONNECT ON DATABASE ebooktrivia TO dev_export; GRANT USAGE ON SCHEMA public TO dev_export; SET LOCAL ROLE migrator;"
+    cat "$REPO/packages/db/sql/dev-export.sql"
+    printf 'COMMIT;\n'
+  } | prod_psql >/dev/null
+  password=$(sed -E 's#^postgres://ebt_devsync:([0-9a-f]{64})@.*#\1#' <<<"$(env_value "$ETC/sync.env" DEV_SYNC_SOURCE_URL)")
+  [[ $password =~ ^[0-9a-f]{64}$ ]] || die "$ETC/sync.env: DEV_SYNC_SOURCE_URL has no generated password"
+  # Only a SCRAM verifier is sent, on stdin, never the password (as db-roles.sh does).
+  # shellcheck disable=SC2016 # Python source: its $ signs are literal SCRAM separators
+  verifier=$(EBT_SCRAM_PASSWORD=$password python3 -I -c '
+import base64, hashlib, hmac, os
+salt, n = os.urandom(16), 4096
+salted = hashlib.pbkdf2_hmac("sha256", os.environ["EBT_SCRAM_PASSWORD"].encode(), salt, n)
+stored = hashlib.sha256(hmac.new(salted, b"Client Key", "sha256").digest()).digest()
+server = hmac.new(salted, b"Server Key", "sha256").digest()
+b64 = lambda b: base64.b64encode(b).decode()
+print(f"SCRAM-SHA-256${n}:{b64(salt)}${b64(stored)}:{b64(server)}")')
+  [[ $verifier =~ ^SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$ ]] || die "no SCRAM verifier was computed"
+  prod_psql <<SQL
+SET client_min_messages = warning;
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ebt_devsync') THEN CREATE ROLE ebt_devsync; END IF;
+END \$\$;
+ALTER ROLE ebt_devsync LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 4 PASSWORD '$verifier';
+ALTER ROLE ebt_devsync SET default_transaction_read_only = on;
+ALTER ROLE ebt_devsync SET statement_timeout = '20s';
+GRANT dev_export TO ebt_devsync WITH INHERIT TRUE, SET FALSE;
+SQL
+  ok "production login ebt_devsync: public.dev_export() only, read only"
+}
+
+start_and_wait() {
+  user_systemctl restart "$1.service" || die "$1 did not start: journalctl SYSLOG_IDENTIFIER=$1"
+  ok "$1 running"
+}
+
+install_all() {
+  local image
+  for image in worker public admin; do as_app podman image exists "localhost/ebooktrivia/$image:dev" || die "no $image:dev image: run '$0 build' first"; done
+  caddy_changed=0
+  config
+  units
+  production_reader
+  start_and_wait dev-postgres
+  EBT_DB_CONTAINER=dev-postgres EBT_DB_ENV_DIR=$ETC "$REPO/infra/provision/db-roles.sh"
+  user_systemctl start dev-migrate.service || die "the development migrations failed: journalctl SYSLOG_IDENTIFIER=dev-migrate"
+  # The marker dev-sync demands before it writes; production never has this row (GL-61).
+  dev_psql -c "INSERT INTO public.app_settings (key, value) VALUES ('deployment.environment', '\"development\"') ON CONFLICT (key) DO NOTHING" </dev/null
+  for unit in dev-valkey dev-worker dev-sync dev-public dev-admin; do start_and_wait "$unit"; done
+  if ((caddy_changed)); then
+    # Checked with the installed files before the one shared process is touched: a broken site file must not take production down.
+    check_caddy
+    user_systemctl restart caddy.service || die "Caddy did not restart: run '$0 remove' to take the development sites out"
+    changed "caddy restarted with the development sites"
+  else
+    ok "caddy unchanged"
+  fi
+  isolation
+  printf '\nThe development copy runs: https://landing.%s/ (set the shared password first: https://admin.%s/)\n' "$DEV_DOMAIN" "$DEV_DOMAIN"
+}
+
+check_caddy() {
+  local image
+  image=$(sed -n 's/^Image=//p' "$REPO/infra/quadlet/caddy.container")
+  as_app podman run --rm --network none --env-file "$MAIN/caddy.env" --env-file "$ETC/caddy.env" -v "$MAIN/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+    -v "$MAIN/caddy/sites:/etc/caddy/sites:ro" "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+    die "the Caddy configuration with the development sites does not validate; Caddy was not touched"
+  ok "Caddy configuration valid with the development sites"
+}
+
+# From inside every development container, every login of production's PostgreSQL: the server must not even let it try a password. The one
+# exception is dev-sync as ebt_devsync, which then holds no right on any table.
+isolation() {
+  local container line failed=0 rights
+  for container in dev-public dev-admin dev-worker dev-sync; do
+    while read -r line; do
+      if [[ $line == *ADMITTED && "$container $line" != "dev-sync ebt_devsync ADMITTED" ]]; then
+        printf 'FAIL     %s reaches production: %s\n' "$container" "$line"
+        failed=1
+      elif [[ ! $line =~ ^ebt_[a-z]+\ (refused|unreachable|ADMITTED)$ && $line != "postgres refused" && $line != "postgres unreachable" ]]; then
+        printf 'FAIL     %s: the probe did not answer (%s)\n' "$container" "$line"
+        failed=1
+      fi
+    done < <(as_app podman exec "$container" node -e "$(cat "$HERE/files/login-probe.js")" 10.89.51.2 postgres ebt_public ebt_admin ebt_worker ebt_internal ebt_migrate ebt_devsync 2>&1 </dev/null || printf 'no answer\n')
+    ((failed)) || ok "$container has no way into production's database$([[ $container == dev-sync ]] && printf ' but public.dev_export()')"
+  done
+  rights=$(prod_psql -At -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'player_auth', 'admin_auth', 'drizzle') AND c.relkind IN ('r', 'p', 'v', 'S')
+    AND has_table_privilege('ebt_devsync', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')" </dev/null)
+  if [[ $rights == 0 ]]; then ok "ebt_devsync has no right on any production table"; else
+    printf 'FAIL     ebt_devsync has rights on %s production tables\n' "$rights"
+    failed=1
+  fi
+  ((failed == 0)) || die "the development copy is NOT isolated: run '$0 remove'"
+}
+
+remove_all() {
+  local file qdir unit
+  qdir=$(quadlet_dir)
+  for unit in "${UNITS[@]}"; do user_systemctl stop "$unit.service" 2>/dev/null || true; done
+  app_remove "$qdir/caddy.container.d/50-devcopy.conf"
+  app_remove "$qdir/caddy.container.d"
+  rm -f "$MAIN/caddy/sites/dev.Caddyfile"
+  user_systemctl daemon-reload
+  user_systemctl restart caddy.service
+  for file in "$HERE"/quadlet/*; do app_remove "$qdir/$(basename "$file")"; done
+  user_systemctl daemon-reload
+  prod_psql -c "DROP ROLE IF EXISTS ebt_devsync" </dev/null
+  if [[ ${1:-} == --data ]]; then
+    as_app podman volume rm -f dev-pgdata dev-valkeydata >/dev/null
+    rm -rf -- "$ETC" /srv/lp-dev /srv/lp-dev-admin /srv/data-dev /srv/sdk-dev "$MAIN/postgres/dev-superuser.pass" "$MAIN/postgres/dev-pg_hba.conf" "$MAIN/valkey/dev-users.acl"
+  fi
+  as_app podman network rm dev-edge dev-data dev-admin dev-preflight >/dev/null 2>&1 || true
+  printf 'the development copy is removed; production runs without it\n'
+}
+
+case ${1:-} in
+  build) build ;;
+  install) install_all ;;
+  status)
+    for unit in "${UNITS[@]}" caddy; do printf '%-14s %s\n' "$unit" "$(user_systemctl is-active "$unit.service" || true)"; done
+    isolation
+    ;;
+  remove) remove_all "${2:-}" ;;
+  *) die "usage: $0 build | install | status | remove [--data]" ;;
+esac
